@@ -208,7 +208,7 @@ export default function AdminPortal({ onExitAdmin }) {
                 Sign In to Admin Dashboard
               </button>
 
-              <div className="pt-3 border-t border-slate-100 text-center">
+                <div className="pt-3 border-t border-slate-100 text-center">
                 <p className="text-[11px] text-slate-400">
                   Demo Login: <strong>admin@bplo.gov.ph</strong> / <strong>BPLO2026!</strong>
                 </p>
@@ -222,8 +222,8 @@ export default function AdminPortal({ onExitAdmin }) {
 
   // VIEW 2: MOBILE-RESPONSIVE ADMIN DASHBOARD
   return (
-    <div className="min-h-[100dvh] bg-slate-100 flex flex-col justify-center py-4 px-4 sm:px-6 lg:px-8">
-      <header className="bg-slate-900 text-white border-b-4 border-amber-500 shadow-sm">
+    <div className="min-h-[100dvh] bg-slate-50 text-slate-800 flex flex-col">
+      <header className="w-full bg-slate-900 text-white border-b-4 border-amber-500 shadow-sm">
         <div className="max-w-6xl mx-auto px-4 py-3.5 sm:py-4 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="bg-amber-500/20 p-2 rounded-lg border border-amber-400/30 shrink-0">
