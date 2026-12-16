@@ -491,6 +491,7 @@ export default function App() {
             onClick={() => {
               window.location.hash = 'admin';
               setIsAdminMode(true);
+              window.scrollTo(0, 0);
             }}
             className="text-[10px] sm:text-xs text-slate-400 hover:text-blue-800 transition cursor-pointer"
           >

@@ -126,7 +126,7 @@ export default function AdminPortal({ onExitAdmin }) {
   // VIEW 1: MOBILE-RESPONSIVE ADMIN LOGIN SCREEN
   if (!isAuthenticated) {
     return (
-      <div className="min-h-screen bg-slate-100 flex flex-col justify-center py-8 px-4 sm:px-6 lg:px-8">
+      <div className="min-h-[100dvh] bg-slate-100 flex flex-col justify-center py-4 px-4 sm:px-6 lg:px-8">
         <div className="max-w-md w-full mx-auto">
           <button
             type="button"
@@ -222,7 +222,7 @@ export default function AdminPortal({ onExitAdmin }) {
 
   // VIEW 2: MOBILE-RESPONSIVE ADMIN DASHBOARD
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-800 flex flex-col">
+    <div className="min-h-[100dvh] bg-slate-100 flex flex-col justify-center py-4 px-4 sm:px-6 lg:px-8">
       <header className="bg-slate-900 text-white border-b-4 border-amber-500 shadow-sm">
         <div className="max-w-6xl mx-auto px-4 py-3.5 sm:py-4 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5 min-w-0">
