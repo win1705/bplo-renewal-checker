@@ -190,26 +190,59 @@ export default function App() {
 
   return (
     <div className="min-h-[100dvh] bg-slate-50 text-slate-800 flex flex-col">
-      {/* Top Government / Corporate Header */}
-      <header className="bg-blue-950 text-white border-b-4 border-amber-500 shadow-sm">
-        <div className="max-w-4xl mx-auto px-4 py-4 sm:py-5 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
-            <div className="bg-white/10 p-2 sm:p-2.5 rounded-lg border border-white/20 shrink-0">
-              <Building2 className="w-6 h-6 sm:w-7 sm:h-7 text-amber-400" />
+      {/* OFFICIAL LGU HEADER BAR */}
+      <header className="w-full bg-blue-950 text-white border-b-4 border-amber-500 shadow-md">
+        <div className="max-w-5xl mx-auto px-4 py-3.5 sm:py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3.5">
+          {/* Left: Official Seals + LGU Title */}
+          <div className="flex items-center gap-3 sm:gap-3.5 min-w-0">
+            {/* Official Seals Cluster */}
+            <div className="flex items-center gap-1.5 sm:gap-2 bg-white/95 px-2.5 py-1.5 rounded-xl shadow-sm shrink-0">
+              <img
+                src="/logos/angat-seal.png"
+                alt="Bayan ng Angat Official Seal"
+                className="w-9 h-9 sm:w-11 sm:h-11 object-contain"
+              />
+              <div className="h-7 w-[1px] bg-slate-200" />
+              <img
+                src="/logos/bplo-logo.png"
+                alt="BPLO Angat Bulacan Logo"
+                className="w-9 h-9 sm:w-11 sm:h-11 object-contain"
+              />
             </div>
+
+            {/* Agency Title */}
             <div className="min-w-0">
-              <p className="text-[10px] sm:text-xs uppercase tracking-wider text-blue-200 font-semibold truncate">
-                Business Permits & Licensing Office
+              <p className="text-[10px] sm:text-[11px] uppercase tracking-wider text-amber-300 font-semibold truncate">
+                Republic of the Philippines • Municipality of Angat, Bulacan
               </p>
-              <h1 className="text-base sm:text-xl font-bold tracking-tight leading-tight">
-                Business Renewal & Clearance Portal
+              <h1 className="text-sm sm:text-lg font-bold tracking-tight leading-snug text-white">
+                Business Permit & Licensing Office (BPLO)
               </h1>
+              <p className="text-[11px] sm:text-xs text-blue-200 truncate">
+                Official Business Permit Renewal & Clearance Verification Portal
+              </p>
             </div>
           </div>
 
-          <div className="hidden sm:flex items-center gap-1.5 text-xs bg-blue-900/80 px-3 py-1.5 rounded-full border border-blue-800 text-blue-100 shrink-0">
-            <Lock className="w-3.5 h-3.5 text-amber-400" />
-            <span>Private Verification</span>
+          {/* Right: Bagong Pilipinas Logo + Admin Portal Trigger */}
+          <div className="flex items-center justify-between sm:justify-end gap-3 pt-2 sm:pt-0 border-t border-white/10 sm:border-t-0 shrink-0">
+            <div className="bg-white/95 px-2.5 py-1 rounded-lg shadow-sm flex items-center">
+              <img
+                src="/logos/bagong-pilipinas.png"
+                alt="Bagong Pilipinas"
+                className="h-8 sm:h-10 w-auto object-contain"
+              />
+            </div>
+
+            <button
+              type="button"
+              onClick={onOpenAdmin}
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-blue-100 hover:text-white bg-white/10 hover:bg-white/20 px-3 py-2 rounded-lg border border-white/15 transition cursor-pointer"
+              title="Staff CSV Import Portal"
+            >
+              <Lock className="w-3.5 h-3.5 text-amber-400" />
+              <span>Admin</span>
+            </button>
           </div>
         </div>
       </header>
