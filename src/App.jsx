@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import AdminPortal from './AdminPortal';
 
-// TEMPORARY MOCK DATA (Papalitan natin ng actual CSV / Database data later)
+// TEMPORARY MOCK DATA
 const MOCK_BUSINESSES = [
   {
     permitNumber: 'BP-2026-00142',
@@ -109,7 +109,6 @@ export default function App() {
   const [errorMsg, setErrorMsg] = useState('');
   const [expandedOfficeId, setExpandedOfficeId] = useState(null);
 
-  // Sync kapag nag-type ng #admin sa URL bar o nag-back button sa browser
   useEffect(() => {
     const handleHashChange = () => {
       setIsAdminMode(window.location.hash === '#admin');
@@ -187,22 +186,22 @@ export default function App() {
     <div className="min-h-screen bg-slate-50 text-slate-800 flex flex-col">
       {/* Top Government / Corporate Header */}
       <header className="bg-blue-950 text-white border-b-4 border-amber-500 shadow-sm">
-        <div className="max-w-4xl mx-auto px-4 py-5 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="bg-white/10 p-2.5 rounded-lg border border-white/20">
-              <Building2 className="w-7 h-7 text-amber-400" />
+        <div className="max-w-4xl mx-auto px-4 py-4 sm:py-5 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+            <div className="bg-white/10 p-2 sm:p-2.5 rounded-lg border border-white/20 shrink-0">
+              <Building2 className="w-6 h-6 sm:w-7 sm:h-7 text-amber-400" />
             </div>
-            <div>
-              <p className="text-xs uppercase tracking-wider text-blue-200 font-semibold">
+            <div className="min-w-0">
+              <p className="text-[10px] sm:text-xs uppercase tracking-wider text-blue-200 font-semibold truncate">
                 Business Permits & Licensing Office
               </p>
-              <h1 className="text-lg sm:text-xl font-bold tracking-tight">
+              <h1 className="text-base sm:text-xl font-bold tracking-tight leading-tight">
                 Business Renewal & Clearance Portal
               </h1>
             </div>
           </div>
 
-          <div className="hidden sm:flex items-center gap-1.5 text-xs bg-blue-900/80 px-3 py-1.5 rounded-full border border-blue-800 text-blue-100">
+          <div className="hidden sm:flex items-center gap-1.5 text-xs bg-blue-900/80 px-3 py-1.5 rounded-full border border-blue-800 text-blue-100 shrink-0">
             <Lock className="w-3.5 h-3.5 text-amber-400" />
             <span>Private Verification</span>
           </div>
@@ -210,15 +209,15 @@ export default function App() {
       </header>
 
       {/* Main Content */}
-      <main className="flex-1 max-w-4xl w-full mx-auto px-4 py-8">
+      <main className="flex-1 max-w-4xl w-full mx-auto px-4 py-5 sm:py-8">
         {!searchResult ? (
-          /* PAGE 1: SEARCH VIEW */
-          <section className="bg-white rounded-xl shadow-sm border border-slate-200 p-6 sm:p-8 max-w-2xl mx-auto mt-4">
-            <div className="mb-6">
-              <h2 className="text-xl font-bold text-slate-900">
+          /* PAGE 1: MOBILE-FRIENDLY SEARCH VIEW */
+          <section className="bg-white rounded-xl shadow-sm border border-slate-200 p-5 sm:p-8 max-w-2xl mx-auto mt-1 sm:mt-4">
+            <div className="mb-5 sm:mb-6">
+              <h2 className="text-lg sm:text-xl font-bold text-slate-900">
                 Check Business Renewal Status
               </h2>
-              <p className="text-sm text-slate-600 mt-1">
+              <p className="text-xs sm:text-sm text-slate-600 mt-1 leading-relaxed">
                 Enter your registered <strong>Business Name</strong> and{' '}
                 <strong>Business Permit Number</strong> to verify if your business is ready for
                 renewal or has pending office clearances.
@@ -233,6 +232,7 @@ export default function App() {
                 >
                   Registered Business Name
                 </label>
+                {/* text-base on mobile prevents automatic browser zoom on focus */}
                 <input
                   id="businessName"
                   type="text"
@@ -240,7 +240,7 @@ export default function App() {
                   placeholder="e.g., J&C MetalWorks Fabrication"
                   value={businessNameInput}
                   onChange={(e) => setBusinessNameInput(e.target.value)}
-                  className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-700 focus:border-blue-700 transition"
+                  className="w-full px-3.5 py-3 sm:py-2.5 bg-slate-50 border border-slate-300 rounded-lg text-base sm:text-sm text-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-700 focus:border-blue-700 transition"
                 />
               </div>
 
@@ -258,12 +258,12 @@ export default function App() {
                   placeholder="e.g., BP-2026-00142"
                   value={permitNumberInput}
                   onChange={(e) => setPermitNumberInput(e.target.value)}
-                  className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-900 uppercase placeholder:normal-case focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-700 focus:border-blue-700 transition"
+                  className="w-full px-3.5 py-3 sm:py-2.5 bg-slate-50 border border-slate-300 rounded-lg text-base sm:text-sm text-slate-900 uppercase placeholder:normal-case focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-700 focus:border-blue-700 transition"
                 />
               </div>
 
               {errorMsg && (
-                <div className="flex items-start gap-2.5 p-3.5 rounded-lg bg-red-50 border border-red-200 text-red-800 text-sm">
+                <div className="flex items-start gap-2.5 p-3.5 rounded-lg bg-red-50 border border-red-200 text-red-800 text-xs sm:text-sm leading-relaxed">
                   <AlertTriangle className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
                   <span>{errorMsg}</span>
                 </div>
@@ -272,43 +272,46 @@ export default function App() {
               <div className="pt-2 space-y-4">
                 <button
                   type="submit"
-                  className="w-full inline-flex items-center justify-center gap-2 px-6 py-3 bg-blue-900 hover:bg-blue-800 text-white text-sm font-semibold rounded-lg shadow-sm transition"
+                  className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 px-6 py-3 bg-blue-900 hover:bg-blue-800 active:bg-blue-950 text-white text-sm sm:text-base font-semibold rounded-lg shadow-sm transition cursor-pointer"
                 >
-                  <Search className="w-4 h-4" />
+                  <Search className="w-4 h-4 sm:w-5 sm:h-5" />
                   Verify Business Status
                 </button>
 
-                <p className="text-xs text-slate-500 flex items-center justify-center gap-1.5 text-center">
-                  <ShieldCheck className="w-4 h-4 text-blue-700 shrink-0" />
-                  For privacy, records are only displayed when both fields match exactly.
+                <p className="text-[11px] sm:text-xs text-slate-500 flex items-start sm:items-center justify-center gap-1.5 text-left sm:text-center leading-relaxed">
+                  <ShieldCheck className="w-4 h-4 text-blue-700 shrink-0 mt-0.5 sm:mt-0" />
+                  <span>
+                    For privacy, records are only displayed when both fields match exactly.
+                  </span>
                 </p>
               </div>
             </form>
           </section>
         ) : (
-          /* PAGE 2: DEDICATED RESULTS VIEW */
-          <section className="space-y-6">
+          /* PAGE 2: MOBILE-FRIENDLY DEDICATED RESULTS VIEW */
+          <section className="space-y-4 sm:space-y-6">
             <div>
               <button
                 type="button"
                 onClick={handleBackToSearch}
-                className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-blue-900 bg-white hover:bg-blue-50 border border-slate-300 rounded-lg shadow-xs transition"
+                className="w-full sm:w-auto min-h-[44px] inline-flex items-center justify-center sm:justify-start gap-2 px-4 py-2.5 text-sm font-semibold text-blue-900 bg-white hover:bg-blue-50 active:bg-blue-100 border border-slate-300 rounded-lg shadow-xs transition cursor-pointer"
               >
                 <ArrowLeft className="w-4 h-4" />
                 Check Another Business
               </button>
             </div>
 
+            {/* Overall Status Banner */}
             <div
-              className={`rounded-xl border p-6 shadow-sm ${
+              className={`rounded-xl border p-4 sm:p-6 shadow-sm ${
                 searchResult.isReadyForRenewal
                   ? 'bg-emerald-50/70 border-emerald-200'
                   : 'bg-amber-50/80 border-amber-300'
               }`}
             >
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
                 <div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <span className="text-xs font-bold uppercase tracking-wider px-2.5 py-0.5 rounded bg-white border border-slate-200 text-slate-700">
                       {searchResult.permitNumber}
                     </span>
@@ -316,13 +319,14 @@ export default function App() {
                       Updated: {searchResult.lastUpdated}
                     </span>
                   </div>
-                  <h2 className="text-xl sm:text-2xl font-bold text-slate-900 mt-2">
+                  <h2 className="text-lg sm:text-2xl font-bold text-slate-900 mt-2 leading-snug">
                     {searchResult.businessName}
                   </h2>
                 </div>
 
+                {/* Full-width badge on mobile for high visibility */}
                 <div
-                  className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-lg font-bold text-sm shrink-0 ${
+                  className={`w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg font-bold text-xs sm:text-sm shrink-0 ${
                     searchResult.isReadyForRenewal
                       ? 'bg-emerald-600 text-white'
                       : 'bg-red-600 text-white'
@@ -330,32 +334,33 @@ export default function App() {
                 >
                   {searchResult.isReadyForRenewal ? (
                     <>
-                      <CheckCircle2 className="w-5 h-5" />
+                      <CheckCircle2 className="w-5 h-5 shrink-0" />
                       READY FOR RENEWAL
                     </>
                   ) : (
                     <>
-                      <AlertTriangle className="w-5 h-5" />
+                      <AlertTriangle className="w-5 h-5 shrink-0" />
                       HOLD / NEGATIVE LIST
                     </>
                   )}
                 </div>
               </div>
 
-              <p className="text-sm text-slate-700 mt-4 pt-4 border-t border-slate-200/70">
+              <p className="text-xs sm:text-sm text-slate-700 mt-4 pt-3.5 border-t border-slate-200/70 leading-relaxed">
                 {searchResult.isReadyForRenewal
                   ? 'All regulatory clearances are verified. You may proceed directly to the BPLO Assessment & Payment Window for your business permit renewal.'
-                  : 'Your business has pending requirements or negative flags from the offices listed below. Please click each flagged office to view the missing documents you need to submit.'}
+                  : 'Your business has pending requirements or negative flags from the offices listed below. Tap each flagged office to view the missing documents you need to submit.'}
               </p>
             </div>
 
+            {/* Clickable Offices List */}
             <div className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
-              <div className="px-6 py-4 bg-slate-100/80 border-b border-slate-200 flex items-center justify-between">
-                <h3 className="font-bold text-slate-800 text-sm uppercase tracking-wide">
-                  Department / Office Clearances ({sortedOffices.length})
+              <div className="px-4 sm:px-6 py-3.5 sm:py-4 bg-slate-100/80 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-1">
+                <h3 className="font-bold text-slate-800 text-xs sm:text-sm uppercase tracking-wide">
+                  Department Clearances ({sortedOffices.length})
                 </h3>
-                <span className="text-xs text-slate-500">
-                  Click an office to view details
+                <span className="text-[11px] sm:text-xs text-slate-500">
+                  Tap an office below to view requirements
                 </span>
               </div>
 
@@ -369,27 +374,38 @@ export default function App() {
                       <button
                         type="button"
                         onClick={() => toggleOffice(office.id)}
-                        className={`w-full px-6 py-4 text-left flex items-center justify-between gap-4 hover:bg-slate-50 transition ${
+                        className={`w-full px-4 sm:px-6 py-4 text-left flex items-start sm:items-center justify-between gap-3 hover:bg-slate-50 active:bg-slate-100 transition cursor-pointer ${
                           isExpanded ? 'bg-slate-50' : ''
                         }`}
                       >
-                        <div className="flex items-start sm:items-center gap-3.5">
+                        <div className="flex items-start gap-3 min-w-0">
                           {isFlagged ? (
-                            <div className="p-2 rounded-lg bg-red-100 text-red-700 shrink-0 mt-0.5 sm:mt-0">
+                            <div className="p-2 rounded-lg bg-red-100 text-red-700 shrink-0 mt-0.5">
                               <XCircle className="w-5 h-5" />
                             </div>
                           ) : (
-                            <div className="p-2 rounded-lg bg-emerald-100 text-emerald-700 shrink-0 mt-0.5 sm:mt-0">
+                            <div className="p-2 rounded-lg bg-emerald-100 text-emerald-700 shrink-0 mt-0.5">
                               <CheckCircle2 className="w-5 h-5" />
                             </div>
                           )}
 
-                          <div>
-                            <h4 className="font-bold text-slate-900 text-sm sm:text-base">
+                          <div className="min-w-0">
+                            {/* Visible Mobile Status Pill above office title */}
+                            <span
+                              className={`inline-block sm:hidden text-[10px] font-bold px-2 py-0.5 rounded-full mb-1 ${
+                                isFlagged
+                                  ? 'bg-red-100 text-red-800 border border-red-200'
+                                  : 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                              }`}
+                            >
+                              {isFlagged ? 'ACTION REQUIRED' : 'CLEARED'}
+                            </span>
+
+                            <h4 className="font-bold text-slate-900 text-sm sm:text-base leading-snug">
                               {office.name}
                             </h4>
                             <p
-                              className={`text-xs sm:text-sm mt-0.5 ${
+                              className={`text-xs sm:text-sm mt-1 leading-relaxed ${
                                 isFlagged ? 'text-red-700 font-medium' : 'text-slate-500'
                               }`}
                             >
@@ -398,7 +414,7 @@ export default function App() {
                           </div>
                         </div>
 
-                        <div className="flex items-center gap-3 shrink-0">
+                        <div className="flex items-center gap-3 shrink-0 mt-1 sm:mt-0">
                           <span
                             className={`hidden sm:inline-block text-xs font-bold px-2.5 py-1 rounded-full ${
                               isFlagged
@@ -409,27 +425,27 @@ export default function App() {
                             {isFlagged ? 'ACTION REQUIRED' : 'CLEARED'}
                           </span>
                           {isExpanded ? (
-                            <ChevronUp className="w-5 h-5 text-slate-400" />
+                            <ChevronUp className="w-5 h-5 text-slate-500" />
                           ) : (
-                            <ChevronDown className="w-5 h-5 text-slate-400" />
+                            <ChevronDown className="w-5 h-5 text-slate-500" />
                           )}
                         </div>
                       </button>
 
                       {isExpanded && (
-                        <div className="px-6 pb-5 pt-2 bg-slate-50/70 border-t border-slate-100">
+                        <div className="px-4 sm:px-6 pb-5 pt-2 bg-slate-50/70 border-t border-slate-100">
                           {isFlagged ? (
                             <div className="ml-0 sm:ml-12 p-4 rounded-lg bg-white border border-red-200 space-y-4">
                               <div>
                                 <h5 className="text-xs font-bold uppercase tracking-wider text-red-700 flex items-center gap-1.5">
-                                  <FileText className="w-4 h-4" />
+                                  <FileText className="w-4 h-4 shrink-0" />
                                   Missing / Lacking Requirements
                                 </h5>
-                                <ul className="mt-2 space-y-1.5">
+                                <ul className="mt-2.5 space-y-2">
                                   {office.missingRequirements.map((req, idx) => (
                                     <li
                                       key={idx}
-                                      className="text-sm text-slate-800 flex items-start gap-2"
+                                      className="text-xs sm:text-sm text-slate-800 flex items-start gap-2 leading-relaxed"
                                     >
                                       <span className="text-red-600 font-bold">•</span>
                                       <span>{req}</span>
@@ -440,16 +456,16 @@ export default function App() {
 
                               <div className="pt-3 border-t border-slate-100">
                                 <h5 className="text-xs font-bold uppercase tracking-wider text-blue-900 flex items-center gap-1.5">
-                                  <ArrowRight className="w-4 h-4" />
+                                  <ArrowRight className="w-4 h-4 shrink-0" />
                                   What You Need To Do / Submit
                                 </h5>
-                                <p className="text-sm text-slate-700 mt-1">
+                                <p className="text-xs sm:text-sm text-slate-700 mt-1.5 leading-relaxed">
                                   {office.actionRequired}
                                 </p>
                               </div>
                             </div>
                           ) : (
-                            <div className="ml-0 sm:ml-12 p-3.5 rounded-lg bg-emerald-50/60 border border-emerald-200 text-sm text-emerald-900">
+                            <div className="ml-0 sm:ml-12 p-3.5 rounded-lg bg-emerald-50/60 border border-emerald-200 text-xs sm:text-sm text-emerald-900 leading-relaxed">
                               {office.actionRequired}
                             </div>
                           )}
@@ -464,9 +480,9 @@ export default function App() {
         )}
       </main>
 
-      {/* Single Clean Footer */}
-      <footer className="bg-white border-t border-slate-200 py-5 mt-12">
-        <div className="max-w-4xl mx-auto px-4 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-slate-500">
+      {/* Mobile-Responsive Footer */}
+      <footer className="bg-white border-t border-slate-200 py-5 mt-8 sm:mt-12">
+        <div className="max-w-4xl mx-auto px-4 flex flex-col sm:flex-row items-center justify-between gap-3 text-center sm:text-left text-xs text-slate-500">
           <span>Business Permits and Licensing Office • Official Renewal Verification System</span>
           <button
             type="button"
@@ -474,7 +490,7 @@ export default function App() {
               window.location.hash = 'admin';
               setIsAdminMode(true);
             }}
-            className="text-slate-400 hover:text-blue-800 transition cursor-pointer"
+            className="text-slate-400 hover:text-blue-800 py-1 px-2 transition cursor-pointer"
           >
             BPLO Staff Portal
           </button>

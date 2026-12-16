@@ -16,12 +16,10 @@ import {
   Search
 } from 'lucide-react';
 
-// Temporary Admin Credentials for UI Testing (Papalitan ng Supabase Auth later)
 const DEMO_ADMIN_EMAIL = 'admin@bplo.gov.ph';
 const DEMO_ADMIN_PASS = 'BPLO2026!';
 
 export default function AdminPortal({ onExitAdmin }) {
-  // Auth States
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -29,7 +27,6 @@ export default function AdminPortal({ onExitAdmin }) {
   const [loginError, setLoginError] = useState('');
   const [failedAttempts, setFailedAttempts] = useState(0);
 
-  // CSV Upload & Preview States
   const [selectedFile, setSelectedFile] = useState(null);
   const [csvHeaders, setCsvHeaders] = useState([]);
   const [csvRows, setCsvRows] = useState([]);
@@ -65,7 +62,6 @@ export default function AdminPortal({ onExitAdmin }) {
     setImportSuccess(false);
   };
 
-  // Basic CSV Parser for UI Preview (Papalitan ng PapaParse for complex CSVs later)
   const processCSVFile = (file) => {
     setParseError('');
     setImportSuccess(false);
@@ -124,53 +120,52 @@ export default function AdminPortal({ onExitAdmin }) {
   };
 
   const handleConfirmImport = () => {
-    // Placeholder para sa database upsert logic pag na-finalize na ang CSV columns
     setImportSuccess(true);
   };
 
-  // VIEW 1: SECURE ADMIN LOGIN SCREEN
+  // VIEW 1: MOBILE-RESPONSIVE ADMIN LOGIN SCREEN
   if (!isAuthenticated) {
     return (
-      <div className="min-h-screen bg-slate-100 flex flex-col justify-center py-12 px-4 sm:px-6 lg:px-8">
+      <div className="min-h-screen bg-slate-100 flex flex-col justify-center py-8 px-4 sm:px-6 lg:px-8">
         <div className="max-w-md w-full mx-auto">
           <button
             type="button"
             onClick={onExitAdmin}
-            className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-600 hover:text-blue-900 mb-6 transition"
+            className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-600 hover:text-blue-900 mb-5 py-1 transition cursor-pointer"
           >
             <ArrowLeft className="w-4 h-4" />
             Back to Public Verification Portal
           </button>
 
           <div className="bg-white rounded-xl shadow-md border border-slate-200 overflow-hidden">
-            <div className="bg-blue-950 px-6 py-6 text-white border-b-4 border-amber-500">
+            <div className="bg-blue-950 px-5 sm:px-6 py-5 sm:py-6 text-white border-b-4 border-amber-500">
               <div className="flex items-center gap-3">
-                <div className="p-2.5 bg-white/10 rounded-lg border border-white/20">
+                <div className="p-2.5 bg-white/10 rounded-lg border border-white/20 shrink-0">
                   <Lock className="w-6 h-6 text-amber-400" />
                 </div>
                 <div>
-                  <p className="text-xs uppercase tracking-wider text-blue-200 font-semibold">
+                  <p className="text-[11px] sm:text-xs uppercase tracking-wider text-blue-200 font-semibold">
                     Restricted Access
                   </p>
-                  <h2 className="text-lg font-bold">BPLO Staff & Admin Login</h2>
+                  <h2 className="text-base sm:text-lg font-bold">BPLO Staff & Admin Login</h2>
                 </div>
               </div>
             </div>
 
-            <form onSubmit={handleLogin} className="p-6 sm:p-8 space-y-5">
+            <form onSubmit={handleLogin} className="p-5 sm:p-8 space-y-4 sm:space-y-5">
               <div>
                 <label className="block text-sm font-semibold text-slate-700 mb-1.5">
                   Official Email Address
                 </label>
                 <div className="relative">
-                  <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
+                  <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5 sm:top-3" />
                   <input
                     type="email"
                     required
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                     placeholder="admin@bplo.gov.ph"
-                    className="w-full pl-10 pr-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-lg text-sm focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-800"
+                    className="w-full pl-10 pr-3.5 py-3 sm:py-2.5 bg-slate-50 border border-slate-300 rounded-lg text-base sm:text-sm focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-800"
                   />
                 </div>
               </div>
@@ -180,19 +175,19 @@ export default function AdminPortal({ onExitAdmin }) {
                   Password
                 </label>
                 <div className="relative">
-                  <KeyRound className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
+                  <KeyRound className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5 sm:top-3" />
                   <input
                     type={showPassword ? 'text' : 'password'}
                     required
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder="••••••••••••"
-                    className="w-full pl-10 pr-10 py-2.5 bg-slate-50 border border-slate-300 rounded-lg text-sm focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-800"
+                    className="w-full pl-10 pr-11 py-3 sm:py-2.5 bg-slate-50 border border-slate-300 rounded-lg text-base sm:text-sm focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-800"
                   />
                   <button
                     type="button"
                     onClick={() => setShowPassword(!showPassword)}
-                    className="absolute right-3 top-2.5 text-slate-400 hover:text-slate-600"
+                    className="absolute right-3 top-3 sm:top-2.5 p-0.5 text-slate-400 hover:text-slate-600 cursor-pointer"
                   >
                     {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                   </button>
@@ -200,7 +195,7 @@ export default function AdminPortal({ onExitAdmin }) {
               </div>
 
               {loginError && (
-                <div className="flex items-start gap-2 p-3 rounded-lg bg-red-50 border border-red-200 text-red-800 text-xs">
+                <div className="flex items-start gap-2 p-3 rounded-lg bg-red-50 border border-red-200 text-red-800 text-xs leading-relaxed">
                   <ShieldAlert className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
                   <span>{loginError}</span>
                 </div>
@@ -208,7 +203,7 @@ export default function AdminPortal({ onExitAdmin }) {
 
               <button
                 type="submit"
-                className="w-full py-2.5 px-4 bg-blue-900 hover:bg-blue-800 text-white font-semibold text-sm rounded-lg shadow-sm transition"
+                className="w-full min-h-[48px] py-3 px-4 bg-blue-900 hover:bg-blue-800 text-white font-semibold text-sm sm:text-base rounded-lg shadow-sm transition cursor-pointer"
               >
                 Sign In to Admin Dashboard
               </button>
@@ -225,56 +220,54 @@ export default function AdminPortal({ onExitAdmin }) {
     );
   }
 
-  // VIEW 2: AUTHENTICATED ADMIN DASHBOARD (CSV IMPORTER)
+  // VIEW 2: MOBILE-RESPONSIVE ADMIN DASHBOARD
   return (
     <div className="min-h-screen bg-slate-50 text-slate-800 flex flex-col">
-      {/* Admin Header */}
       <header className="bg-slate-900 text-white border-b-4 border-amber-500 shadow-sm">
-        <div className="max-w-6xl mx-auto px-4 py-4 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="bg-amber-500/20 p-2 rounded-lg border border-amber-400/30">
-              <Database className="w-6 h-6 text-amber-400" />
+        <div className="max-w-6xl mx-auto px-4 py-3.5 sm:py-4 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="bg-amber-500/20 p-2 rounded-lg border border-amber-400/30 shrink-0">
+              <Database className="w-5 h-5 sm:w-6 sm:h-6 text-amber-400" />
             </div>
-            <div>
-              <span className="text-[11px] uppercase tracking-wider text-amber-400 font-bold">
-                BPLO Data Management Console
+            <div className="min-w-0">
+              <span className="block text-[10px] sm:text-[11px] uppercase tracking-wider text-amber-400 font-bold truncate">
+                BPLO Data Console
               </span>
-              <h1 className="text-base sm:text-lg font-bold">
-                Negative List & Renewal CSV Importer
+              <h1 className="text-sm sm:text-lg font-bold truncate">
+                CSV Masterlist Importer
               </h1>
             </div>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={onExitAdmin}
-              className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg border border-slate-700 transition"
+              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg border border-slate-700 transition cursor-pointer"
+              title="Public View"
             >
               <Search className="w-3.5 h-3.5" />
-              Public View
+              <span className="hidden sm:inline">Public View</span>
             </button>
             <button
               type="button"
               onClick={handleLogout}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold bg-red-600 hover:bg-red-700 text-white rounded-lg transition"
+              className="inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-2 text-xs font-semibold bg-red-600 hover:bg-red-700 text-white rounded-lg transition cursor-pointer"
             >
               <LogOut className="w-3.5 h-3.5" />
-              Logout
+              <span>Logout</span>
             </button>
           </div>
         </div>
       </header>
 
-      {/* Admin Main Workspace */}
-      <main className="flex-1 max-w-6xl w-full mx-auto px-4 py-8 space-y-6">
-        {/* Upload Box */}
-        <section className="bg-white rounded-xl shadow-sm border border-slate-200 p-6">
+      <main className="flex-1 max-w-6xl w-full mx-auto px-4 py-6 sm:py-8 space-y-5 sm:space-y-6">
+        <section className="bg-white rounded-xl shadow-sm border border-slate-200 p-5 sm:p-6">
           <div className="mb-4">
-            <h2 className="text-lg font-bold text-slate-900">
+            <h2 className="text-base sm:text-lg font-bold text-slate-900">
               Upload Business Clearance Masterlist (.CSV)
             </h2>
-            <p className="text-sm text-slate-600">
+            <p className="text-xs sm:text-sm text-slate-600 mt-1 leading-relaxed">
               Select or drag the exported CSV file from the BPLO system to inspect and sync
               records.
             </p>
@@ -287,17 +280,17 @@ export default function AdminPortal({ onExitAdmin }) {
             }}
             onDragLeave={() => setIsDragging(false)}
             onDrop={handleDrop}
-            className={`border-2 border-dashed rounded-xl p-8 text-center transition ${
+            className={`border-2 border-dashed rounded-xl p-6 sm:p-8 text-center transition ${
               isDragging
                 ? 'border-blue-600 bg-blue-50/60'
                 : 'border-slate-300 bg-slate-50/60 hover:border-blue-500'
             }`}
           >
-            <UploadCloud className="w-10 h-10 text-blue-800 mx-auto mb-3" />
-            <p className="text-sm font-semibold text-slate-800">
+            <UploadCloud className="w-9 h-9 sm:w-10 sm:h-10 text-blue-800 mx-auto mb-3" />
+            <p className="text-xs sm:text-sm font-semibold text-slate-800 leading-relaxed">
               Drag and drop your CSV file here, or{' '}
               <label className="text-blue-700 underline cursor-pointer hover:text-blue-900">
-                browse from computer
+                browse from device
                 <input
                   type="file"
                   accept=".csv"
@@ -306,14 +299,14 @@ export default function AdminPortal({ onExitAdmin }) {
                 />
               </label>
             </p>
-            <p className="text-xs text-slate-500 mt-1">
+            <p className="text-[11px] sm:text-xs text-slate-500 mt-1">
               Supports standard UTF-8 Comma-Separated Values (.csv)
             </p>
 
             {selectedFile && (
-              <div className="mt-4 inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-blue-100 text-blue-900 text-xs font-semibold">
-                <FileSpreadsheet className="w-4 h-4" />
-                <span>
+              <div className="mt-4 inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-blue-100 text-blue-900 text-xs font-semibold max-w-full">
+                <FileSpreadsheet className="w-4 h-4 shrink-0" />
+                <span className="truncate">
                   {selectedFile.name} ({(selectedFile.size / 1024).toFixed(1)} KB)
                 </span>
               </div>
@@ -321,30 +314,29 @@ export default function AdminPortal({ onExitAdmin }) {
           </div>
 
           {parseError && (
-            <div className="mt-4 flex items-center gap-2 p-3.5 rounded-lg bg-red-50 border border-red-200 text-red-800 text-sm">
-              <AlertTriangle className="w-5 h-5 text-red-600 shrink-0" />
+            <div className="mt-4 flex items-start gap-2 p-3.5 rounded-lg bg-red-50 border border-red-200 text-red-800 text-xs sm:text-sm">
+              <AlertTriangle className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
               <span>{parseError}</span>
             </div>
           )}
         </section>
 
-        {/* CSV Data Preview Table */}
         {csvRows.length > 0 && (
           <section className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
-            <div className="px-6 py-4 bg-slate-100 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="px-4 sm:px-6 py-4 bg-slate-100 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
-                <h3 className="font-bold text-slate-900 text-sm uppercase tracking-wide">
-                  CSV Data Preview ({csvRows.length} Records Detected)
+                <h3 className="font-bold text-slate-900 text-xs sm:text-sm uppercase tracking-wide">
+                  CSV Data Preview ({csvRows.length} Records)
                 </h3>
-                <p className="text-xs text-slate-500">
-                  Showing up to the first 10 rows for structure verification before database sync.
+                <p className="text-[11px] sm:text-xs text-slate-500 mt-0.5">
+                  Showing up to the first 10 rows before database sync.
                 </p>
               </div>
 
               <button
                 type="button"
                 onClick={handleConfirmImport}
-                className="inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold rounded-lg shadow-sm transition"
+                className="w-full sm:w-auto min-h-[44px] inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-semibold rounded-lg shadow-sm transition cursor-pointer"
               >
                 <CheckCircle2 className="w-4 h-4" />
                 Confirm & Sync to Database
@@ -352,8 +344,8 @@ export default function AdminPortal({ onExitAdmin }) {
             </div>
 
             {importSuccess && (
-              <div className="m-4 p-4 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 text-sm flex items-center gap-2.5">
-                <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
+              <div className="m-4 p-3.5 sm:p-4 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs sm:text-sm flex items-start gap-2.5 leading-relaxed">
+                <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
                 <span>
                   <strong>Preview Validated!</strong> Ready to connect this {csvRows.length}-row
                   dataset to Supabase once final column mapping is confirmed.
@@ -365,9 +357,9 @@ export default function AdminPortal({ onExitAdmin }) {
               <table className="w-full text-left border-collapse text-xs sm:text-sm">
                 <thead>
                   <tr className="bg-slate-50 border-b border-slate-200 text-slate-700 font-bold">
-                    <th className="py-3 px-4 border-r border-slate-200">#</th>
+                    <th className="py-3 px-3 sm:px-4 border-r border-slate-200">#</th>
                     {csvHeaders.map((header, idx) => (
-                      <th key={idx} className="py-3 px-4 whitespace-nowrap">
+                      <th key={idx} className="py-3 px-3 sm:px-4 whitespace-nowrap">
                         {header}
                       </th>
                     ))}
@@ -376,13 +368,13 @@ export default function AdminPortal({ onExitAdmin }) {
                 <tbody className="divide-y divide-slate-200">
                   {csvRows.slice(0, 10).map((row, rowIdx) => (
                     <tr key={rowIdx} className="hover:bg-slate-50">
-                      <td className="py-2.5 px-4 text-slate-400 font-mono border-r border-slate-200">
+                      <td className="py-2.5 px-3 sm:px-4 text-slate-400 font-mono border-r border-slate-200">
                         {rowIdx + 1}
                       </td>
                       {csvHeaders.map((header, colIdx) => (
                         <td
                           key={colIdx}
-                          className="py-2.5 px-4 text-slate-700 whitespace-nowrap max-w-xs truncate"
+                          className="py-2.5 px-3 sm:px-4 text-slate-700 whitespace-nowrap max-w-[200px] sm:max-w-xs truncate"
                         >
                           {row[header] || <span className="text-slate-300">—</span>}
                         </td>
