@@ -192,25 +192,24 @@ export default function App() {
     <div className="min-h-[100dvh] bg-slate-50 text-slate-800 flex flex-col">
       {/* OFFICIAL LGU HEADER BAR */}
       <header className="w-full bg-blue-950 text-white border-b-4 border-amber-500 shadow-md">
-        <div className="max-w-5xl mx-auto px-4 py-3.5 sm:py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3.5">
-          {/* Left: Official Seals + LGU Title */}
-          <div className="flex items-center gap-3 sm:gap-3.5 min-w-0">
-            {/* Official Seals Cluster */}
-            <div className="flex items-center gap-1.5 sm:gap-2 bg-white/95 px-2.5 py-1.5 rounded-xl shadow-sm shrink-0">
+        <div className="max-w-5xl mx-auto px-4 py-3.5 sm:py-4 flex items-center justify-between gap-3 sm:gap-4">
+          {/* Left: Seals + Title */}
+          <div className="flex items-center gap-3 sm:gap-4 min-w-0">
+            {/* Seals side by side without white background boxes */}
+            <div className="flex items-center gap-2 sm:gap-3 shrink-0">
               <img
                 src="/logos/angat-seal.png"
                 alt="Bayan ng Angat Official Seal"
-                className="w-9 h-9 sm:w-11 sm:h-11 object-contain"
+                className="w-12 h-12 sm:w-16 sm:h-16 object-contain drop-shadow-sm"
               />
-              <div className="h-7 w-[1px] bg-slate-200" />
               <img
                 src="/logos/bplo-logo.png"
                 alt="BPLO Angat Bulacan Logo"
-                className="w-9 h-9 sm:w-11 sm:h-11 object-contain"
+                className="w-12 h-12 sm:w-16 sm:h-16 object-contain drop-shadow-sm"
               />
             </div>
 
-            {/* Agency Title */}
+            {/* Title block */}
             <div className="min-w-0">
               <p className="text-[10px] sm:text-[11px] uppercase tracking-wider text-amber-300 font-semibold truncate">
                 Republic of the Philippines • Municipality of Angat, Bulacan
@@ -224,27 +223,13 @@ export default function App() {
             </div>
           </div>
 
-          {/* Right: Bagong Pilipinas Logo + Admin Portal Trigger */}
-          <div className="flex items-center justify-between sm:justify-end gap-3 pt-2 sm:pt-0 border-t border-white/10 sm:border-t-0 shrink-0">
-            <div className="bg-white/95 px-2.5 py-1 rounded-lg shadow-sm flex items-center">
-              <img
-                src="/logos/bagong-pilipinas.png"
-                alt="Bagong Pilipinas"
-                className="h-8 sm:h-10 w-auto object-contain"
-              />
-            </div>
-
-            <button
-              type="button"
-              onClick={() => {
-                window.location.hash = 'admin';
-              }}
-              className="inline-flex items-center gap-1.5 text-xs font-medium text-blue-100 hover:text-white bg-white/10 hover:bg-white/20 px-3 py-2 rounded-lg border border-white/15 transition cursor-pointer"
-              title="Staff CSV Import Portal"
-            >
-              <Lock className="w-3.5 h-3.5 text-amber-400" />
-              <span>Admin</span>
-            </button>
+          {/* Right: Bagong Pilipinas Seal directly on dark navy */}
+          <div className="shrink-0 flex items-center justify-end">
+            <img
+              src="/logos/bagong-pilipinas.png"
+              alt="Bagong Pilipinas"
+              className="w-12 h-12 sm:w-16 sm:h-16 object-contain drop-shadow-md"
+            />
           </div>
         </div>
       </header>
