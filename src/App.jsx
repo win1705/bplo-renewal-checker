@@ -228,6 +228,9 @@ export default function App() {
                 <strong>Business Permit Number</strong> to verify if your business is ready for
                 renewal or has pending office clearances.
               </p>
+              <p className="text-[11px] sm:text-xs text-slate-500 mt-2">
+                Fields marked with <span className="text-red-600 font-bold">*</span> are required.
+              </p>
             </div>
 
             <form onSubmit={handleSearch} className="space-y-4">
@@ -236,12 +239,12 @@ export default function App() {
                   htmlFor="businessName"
                   className="block text-sm font-semibold text-slate-700 mb-1.5"
                 >
-                  Registered Business Name
+                  Registered Business Name <span className="text-red-600">*</span>
                 </label>
-                {/* text-base on mobile prevents automatic browser zoom on focus */}
                 <input
                   id="businessName"
                   type="text"
+                  required
                   autoComplete="off"
                   placeholder="e.g., J&C MetalWorks Fabrication"
                   value={businessNameInput}
@@ -255,11 +258,12 @@ export default function App() {
                   htmlFor="permitNumber"
                   className="block text-sm font-semibold text-slate-700 mb-1.5"
                 >
-                  Business Permit Number
+                  Business Permit Number <span className="text-red-600">*</span>
                 </label>
                 <input
                   id="permitNumber"
                   type="text"
+                  required
                   autoComplete="off"
                   placeholder="e.g., BP-2026-00142"
                   value={permitNumberInput}
