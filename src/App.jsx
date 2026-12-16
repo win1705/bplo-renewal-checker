@@ -170,9 +170,15 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const toggleOffice = (id) => {
-    setExpandedOfficeId((prev) => (prev === id ? null : id));
-  };
+ const toggleOffice = (id, e) => {
+  const isOpening = expandedOfficeId !== id;
+  setExpandedOfficeId(isOpening ? id : null);
+  if (isOpening && e?.currentTarget) {
+    setTimeout(() => {
+      e.currentTarget.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }, 80);
+  }
+};
 
   const sortedOffices = searchResult
     ? [...searchResult.offices].sort((a, b) => {
@@ -212,7 +218,7 @@ export default function App() {
       <main className="flex-1 max-w-4xl w-full mx-auto px-4 py-5 sm:py-8">
         {!searchResult ? (
           /* PAGE 1: MOBILE-FRIENDLY SEARCH VIEW */
-          <section className="bg-white rounded-xl shadow-sm border border-slate-200 p-5 sm:p-8 max-w-2xl mx-auto mt-1 sm:mt-4">
+          <section className="animate-page-enter bg-white rounded-xl shadow-sm border border-slate-200 p-5 sm:p-8 max-w-2xl mx-auto mt-1 sm:mt-4">
             <div className="mb-5 sm:mb-6">
               <h2 className="text-lg sm:text-xl font-bold text-slate-900">
                 Check Business Renewal Status
@@ -289,7 +295,7 @@ export default function App() {
           </section>
         ) : (
           /* PAGE 2: MOBILE-FRIENDLY DEDICATED RESULTS VIEW */
-          <section className="space-y-4 sm:space-y-6">
+          <section className="animate-page-enter space-y-4 sm:space-y-6">
             <div>
               <button
                 type="button"
@@ -373,7 +379,7 @@ export default function App() {
                     <div key={office.id} className="transition">
                       <button
                         type="button"
-                        onClick={() => toggleOffice(office.id)}
+                        onClick={(e) => toggleOffice(office.id, e)}
                         className={`w-full px-4 sm:px-6 py-4 text-left flex items-start sm:items-center justify-between gap-3 hover:bg-slate-50 active:bg-slate-100 transition cursor-pointer ${
                           isExpanded ? 'bg-slate-50' : ''
                         }`}
@@ -433,7 +439,7 @@ export default function App() {
                       </button>
 
                       {isExpanded && (
-                        <div className="px-4 sm:px-6 pb-5 pt-2 bg-slate-50/70 border-t border-slate-100">
+                        <div className="animate-panel-expand px-4 sm:px-6 pb-5 pt-2 bg-slate-50/70 border-t border-slate-100">
                           {isFlagged ? (
                             <div className="ml-0 sm:ml-12 p-4 rounded-lg bg-white border border-red-200 space-y-4">
                               <div>

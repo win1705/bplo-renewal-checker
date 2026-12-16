@@ -123,11 +123,11 @@ export default function AdminPortal({ onExitAdmin }) {
     setImportSuccess(true);
   };
 
-  // VIEW 1: MOBILE-RESPONSIVE ADMIN LOGIN SCREEN
+  // VIEW 1: ADMIN LOGIN SCREEN
   if (!isAuthenticated) {
     return (
-      <div className="min-h-[100dvh] bg-slate-100 flex flex-col justify-center py-4 px-4 sm:px-6 lg:px-8">
-        <div className="max-w-md w-full mx-auto">
+      <div className="min-h-[100dvh] w-full bg-slate-100 flex flex-col justify-center py-6 px-4 sm:px-6 lg:px-8">
+        <div className="animate-page-enter max-w-md w-full mx-auto">
           <button
             type="button"
             onClick={onExitAdmin}
@@ -208,7 +208,7 @@ export default function AdminPortal({ onExitAdmin }) {
                 Sign In to Admin Dashboard
               </button>
 
-                <div className="pt-3 border-t border-slate-100 text-center">
+              <div className="pt-3 border-t border-slate-100 text-center">
                 <p className="text-[11px] text-slate-400">
                   Demo Login: <strong>admin@bplo.gov.ph</strong> / <strong>BPLO2026!</strong>
                 </p>
@@ -220,9 +220,9 @@ export default function AdminPortal({ onExitAdmin }) {
     );
   }
 
-  // VIEW 2: MOBILE-RESPONSIVE ADMIN DASHBOARD
+  // VIEW 2: ADMIN DASHBOARD
   return (
-    <div className="min-h-[100dvh] bg-slate-50 text-slate-800 flex flex-col">
+    <div className="min-h-[100dvh] w-full bg-slate-50 text-slate-800 flex flex-col">
       <header className="w-full bg-slate-900 text-white border-b-4 border-amber-500 shadow-sm">
         <div className="max-w-6xl mx-auto px-4 py-3.5 sm:py-4 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -261,7 +261,7 @@ export default function AdminPortal({ onExitAdmin }) {
         </div>
       </header>
 
-      <main className="flex-1 max-w-6xl w-full mx-auto px-4 py-6 sm:py-8 space-y-5 sm:space-y-6">
+      <main className="animate-page-enter flex-1 max-w-6xl w-full mx-auto px-4 py-6 sm:py-8 space-y-5 sm:space-y-6">
         <section className="bg-white rounded-xl shadow-sm border border-slate-200 p-5 sm:p-6">
           <div className="mb-4">
             <h2 className="text-base sm:text-lg font-bold text-slate-900">
@@ -322,7 +322,7 @@ export default function AdminPortal({ onExitAdmin }) {
         </section>
 
         {csvRows.length > 0 && (
-          <section className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
+          <section className="animate-page-enter bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
             <div className="px-4 sm:px-6 py-4 bg-slate-100 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
                 <h3 className="font-bold text-slate-900 text-xs sm:text-sm uppercase tracking-wide">
