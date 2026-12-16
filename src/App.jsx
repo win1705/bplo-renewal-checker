@@ -183,7 +183,7 @@ export default function App() {
     : [];
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-800 flex flex-col">
+    <div className="min-h-[100dvh] bg-slate-50 text-slate-800 flex flex-col">
       {/* Top Government / Corporate Header */}
       <header className="bg-blue-950 text-white border-b-4 border-amber-500 shadow-sm">
         <div className="max-w-4xl mx-auto px-4 py-4 sm:py-5 flex items-center justify-between gap-3">
@@ -480,17 +480,19 @@ export default function App() {
         )}
       </main>
 
-      {/* Mobile-Responsive Footer */}
-      <footer className="bg-white border-t border-slate-200 py-5 mt-8 sm:mt-12">
-        <div className="max-w-4xl mx-auto px-4 flex flex-col sm:flex-row items-center justify-between gap-3 text-center sm:text-left text-xs text-slate-500">
-          <span>Business Permits and Licensing Office • Official Renewal Verification System</span>
+      {/* Compact Single-Line Footer */}
+      <footer className="bg-white border-t border-slate-200 py-3 mt-auto">
+        <div className="max-w-4xl mx-auto px-3 flex flex-col sm:flex-row items-center justify-between gap-1 text-center text-[10px] sm:text-xs text-slate-500">
+          <span className="leading-tight">
+            Business Permits and Licensing Office • Official Renewal Verification System
+          </span>
           <button
             type="button"
             onClick={() => {
               window.location.hash = 'admin';
               setIsAdminMode(true);
             }}
-            className="text-slate-400 hover:text-blue-800 py-1 px-2 transition cursor-pointer"
+            className="text-[10px] sm:text-xs text-slate-400 hover:text-blue-800 transition cursor-pointer"
           >
             BPLO Staff Portal
           </button>
