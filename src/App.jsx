@@ -236,7 +236,9 @@ export default function App() {
 
             <button
               type="button"
-              onClick={onOpenAdmin}
+              onClick={() => {
+                window.location.hash = 'admin';
+              }}
               className="inline-flex items-center gap-1.5 text-xs font-medium text-blue-100 hover:text-white bg-white/10 hover:bg-white/20 px-3 py-2 rounded-lg border border-white/15 transition cursor-pointer"
               title="Staff CSV Import Portal"
             >
