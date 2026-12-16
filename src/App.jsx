@@ -1,201 +1,168 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Search,
-  ShieldCheck,
-  AlertTriangle,
   CheckCircle2,
-  XCircle,
-  ChevronDown,
-  ChevronUp,
+  AlertTriangle,
   Building2,
-  FileText,
-  Lock,
-  ArrowRight,
-  ArrowLeft
+  MapPin,
+  Hash,
+  FileCheck2,
+  ArrowLeft,
+  ShieldCheck,
+  XCircle,
+  Loader2
 } from 'lucide-react';
+import { supabase } from './supabaseClient';
 import AdminPortal from './AdminPortal';
 
-// TEMPORARY MOCK DATA
-const MOCK_BUSINESSES = [
-  {
-    permitNumber: 'BP-2026-00142',
-    businessName: 'J&C MetalWorks Fabrication',
-    isReadyForRenewal: false,
-    lastUpdated: 'December 15, 2026',
-    offices: [
-      {
-        id: 'bfp',
-        name: 'Bureau of Fire Protection (BFP)',
-        status: 'FLAGGED',
-        summary: 'Expired Fire Safety Inspection Certificate',
-        missingRequirements: [
-          'Updated Fire Safety Inspection Certificate (FSIC)',
-          'Fire Extinguisher Refill Receipt (2026)'
-        ],
-        actionRequired:
-          'Visit the Municipal Fire Station with your previous FSIC and latest fire extinguisher inspection receipt for re-evaluation.'
-      },
-      {
-        id: 'menro',
-        name: 'Municipal Environment & Natural Resources Office (MENRO)',
-        status: 'FLAGGED',
-        summary: 'Pending Solid Waste Management Compliance',
-        missingRequirements: [
-          'Certificate of Attendance (Solid Waste Seminar)',
-          'Hazardous/Metal Scrap Disposal Logbook'
-        ],
-        actionRequired:
-          'Submit your updated scrap disposal logbook at the MENRO Window 2 and schedule a brief compliance verification.'
-      },
-      {
-        id: 'cho',
-        name: 'Municipal Health Office (Sanitary)',
-        status: 'CLEARED',
-        summary: 'All sanitary permits are up to date',
-        missingRequirements: [],
-        actionRequired: 'No action required. Cleared for renewal.'
-      },
-      {
-        id: 'engineering',
-        name: 'Office of the Municipal Engineer / Zoning',
-        status: 'CLEARED',
-        summary: 'Annual building & zoning inspection passed',
-        missingRequirements: [],
-        actionRequired: 'No action required. Cleared for renewal.'
-      }
-    ]
-  },
-  {
-    permitNumber: 'BP-2026-00889',
-    businessName: 'Sunrise General Merchandise',
-    isReadyForRenewal: true,
-    lastUpdated: 'December 15, 2026',
-    offices: [
-      {
-        id: 'bfp',
-        name: 'Bureau of Fire Protection (BFP)',
-        status: 'CLEARED',
-        summary: 'Valid FSIC on file',
-        missingRequirements: [],
-        actionRequired: 'No action required.'
-      },
-      {
-        id: 'menro',
-        name: 'Municipal Environment & Natural Resources Office (MENRO)',
-        status: 'CLEARED',
-        summary: 'Environmental clearance verified',
-        missingRequirements: [],
-        actionRequired: 'No action required.'
-      },
-      {
-        id: 'cho',
-        name: 'Municipal Health Office (Sanitary)',
-        status: 'CLEARED',
-        summary: 'Valid Sanitary Permit & Health Cards',
-        missingRequirements: [],
-        actionRequired: 'No action required.'
-      }
-    ]
-  }
+const OFFICES = [
+  { code: 'MENRO', name: 'Municipal Environment & Natural Resources Office (MENRO)' },
+  { code: 'MHO', name: 'Municipal Health Office (MHO)' },
+  { code: 'OME', name: 'Office of the Municipal Engineer (OME)' },
+  { code: 'BFP', name: 'Bureau of Fire Protection (BFP)' }
 ];
 
+// Normalize business names para mag-match kahit may parentheses o punctuation differences
+const normalizeText = (str) =>
+  String(str || '')
+    .toLowerCase()
+    .replace(/\([^)]*\)/g, '')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+const isNegativeMatch = (businessName, negItem) => {
+  const normBiz = normalizeText(businessName);
+  const normNegBiz = normalizeText(negItem.business_name);
+  const normNegOwner = normalizeText(negItem.owner_name);
+
+  if (!normBiz) return false;
+
+  // 1. Exact normalized match sa business_name o owner_name
+  if (normNegBiz && normBiz === normNegBiz) return true;
+  if (normNegOwner && normBiz === normNegOwner) return true;
+
+  // 2. Blanket entry match (e.g., "All ALFAMART" sa MHO negative list)
+  if (normNegBiz.startsWith('all ')) {
+    const brand = normNegBiz.slice(4).trim();
+    if (brand.length >= 3) {
+      const words = normBiz.split(' ');
+      if (words.includes(brand) || normBiz.startsWith(brand)) {
+        return true;
+      }
+    }
+  }
+
+  return false;
+};
+
 export default function App() {
-  const [isAdminMode, setIsAdminMode] = useState(
-    window.location.hash === '#admin'
+  const [isAdminRoute, setIsAdminRoute] = useState(
+    () => window.location.hash === '#admin'
   );
+
   const [businessNameInput, setBusinessNameInput] = useState('');
-  const [permitNumberInput, setPermitNumberInput] = useState('');
-  const [searchResult, setSearchResult] = useState(null);
-  const [errorMsg, setErrorMsg] = useState('');
-  const [expandedOfficeId, setExpandedOfficeId] = useState(null);
+  const [plateNoInput, setPlateNoInput] = useState('');
+  const [isSearching, setIsSearching] = useState(false);
+  const [searchError, setSearchError] = useState('');
+  const [matchedBusiness, setMatchedBusiness] = useState(null);
+  const [officeHits, setOfficeHits] = useState([]);
+
+  const resultRef = useRef(null);
 
   useEffect(() => {
     const handleHashChange = () => {
-      setIsAdminMode(window.location.hash === '#admin');
+      setIsAdminRoute(window.location.hash === '#admin');
     };
     window.addEventListener('hashchange', handleHashChange);
     return () => window.removeEventListener('hashchange', handleHashChange);
   }, []);
 
-  if (isAdminMode) {
+  if (isAdminRoute) {
     return (
       <AdminPortal
         onExitAdmin={() => {
           window.location.hash = '';
-          setIsAdminMode(false);
+          setIsAdminRoute(false);
         }}
       />
     );
   }
 
-  const handleSearch = (e) => {
+  const handleSearch = async (e) => {
     e.preventDefault();
-    setErrorMsg('');
-    setExpandedOfficeId(null);
+    setSearchError('');
+    setMatchedBusiness(null);
+    setOfficeHits([]);
 
-    const cleanName = businessNameInput.trim().toLowerCase();
-    const cleanPermit = permitNumberInput.trim().toLowerCase();
+    const cleanName = businessNameInput.trim();
+    const cleanPlate = plateNoInput.trim();
 
-    if (!cleanName || !cleanPermit) {
-      setErrorMsg('Please enter both your Business Name and Business Permit Number.');
+    if (!cleanName || !cleanPlate) {
+      setSearchError('Please fill out both Registered Business Name and Plate Number.');
       return;
     }
 
-    const matchedBusiness = MOCK_BUSINESSES.find(
-      (biz) =>
-        biz.businessName.toLowerCase() === cleanName &&
-        biz.permitNumber.toLowerCase() === cleanPermit
-    );
+    setIsSearching(true);
 
-    if (matchedBusiness) {
-      setSearchResult(matchedBusiness);
-      const firstFlagged = matchedBusiness.offices.find((o) => o.status === 'FLAGGED');
-      if (firstFlagged) {
-        setExpandedOfficeId(firstFlagged.id);
+    try {
+      // 1. Hanapin sa Masterlist (exact case-insensitive match sa Business Name + Plate No.)
+      const { data: bizData, error: bizError } = await supabase
+        .from('businesses')
+        .select('*')
+        .ilike('business_name', cleanName)
+        .ilike('plate_no', cleanPlate)
+        .maybeSingle();
+
+      if (bizError) throw bizError;
+
+      if (!bizData) {
+        setSearchError(
+          'No matching record found. Please verify that your Registered Business Name and Plate No. match your official BPLO permit.'
+        );
+        setIsSearching(false);
+        return;
       }
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-    } else {
-      setErrorMsg(
-        'No matching record found. Please verify that both the Business Name and Permit Number match your official certificate.'
+
+      // 2. Kunin ang active negative list records at i-apply ang smart matching
+      const { data: activeNegatives, error: negError } = await supabase
+        .from('negative_list')
+        .select('*')
+        .eq('is_resolved', false);
+
+      if (negError) throw negError;
+
+      const hits = (activeNegatives || []).filter((item) =>
+        isNegativeMatch(bizData.business_name, item)
       );
+
+      setMatchedBusiness(bizData);
+      setOfficeHits(hits);
+
+      setTimeout(() => {
+        resultRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }, 100);
+    } catch (err) {
+      setSearchError(err.message || 'Unable to verify business status right now.');
+    } finally {
+      setIsSearching(false);
     }
   };
 
-  const handleBackToSearch = () => {
-    setSearchResult(null);
-    setErrorMsg('');
-    setExpandedOfficeId(null);
-    setBusinessNameInput('');
-    setPermitNumberInput('');
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+  const handleReset = () => {
+    setMatchedBusiness(null);
+    setOfficeHits([]);
+    setSearchError('');
   };
 
- const toggleOffice = (id, e) => {
-  const isOpening = expandedOfficeId !== id;
-  setExpandedOfficeId(isOpening ? id : null);
-  if (isOpening && e?.currentTarget) {
-    setTimeout(() => {
-      e.currentTarget.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-    }, 80);
-  }
-};
-
-  const sortedOffices = searchResult
-    ? [...searchResult.offices].sort((a, b) => {
-        if (a.status === 'FLAGGED' && b.status !== 'FLAGGED') return -1;
-        if (a.status !== 'FLAGGED' && b.status === 'FLAGGED') return 1;
-        return 0;
-      })
-    : [];
+  const hasDeficiencies = officeHits.length > 0;
 
   return (
-    <div className="min-h-[100dvh] bg-slate-50 text-slate-800 flex flex-col">
+    <div className="min-h-[100dvh] w-full bg-slate-100 text-slate-800 flex flex-col">
       {/* OFFICIAL LGU HEADER BAR */}
       <header className="w-full bg-blue-950 text-white border-b-4 border-amber-500 shadow-md">
         <div className="max-w-5xl mx-auto px-4 py-3.5 sm:py-4 flex items-center justify-between gap-3 sm:gap-4">
-          {/* Left: Seals + Title */}
           <div className="flex items-center gap-3 sm:gap-4 min-w-0">
-            {/* Seals side by side without white background boxes */}
             <div className="flex items-center gap-2 sm:gap-3 shrink-0">
               <img
                 src="/logos/angat-seal.png"
@@ -209,7 +176,6 @@ export default function App() {
               />
             </div>
 
-            {/* Title block */}
             <div className="min-w-0">
               <p className="text-[10px] sm:text-[11px] uppercase tracking-wider text-amber-300 font-semibold truncate">
                 Republic of the Philippines • Municipality of Angat, Bulacan
@@ -223,7 +189,6 @@ export default function App() {
             </div>
           </div>
 
-          {/* Right: Bagong Pilipinas Seal directly on dark navy */}
           <div className="shrink-0 flex items-center justify-end">
             <img
               src="/logos/bagong-pilipinas.png"
@@ -234,19 +199,18 @@ export default function App() {
         </div>
       </header>
 
-      {/* Main Content */}
-      <main className="flex-1 max-w-4xl w-full mx-auto px-4 py-5 sm:py-8">
-        {!searchResult ? (
-          /* PAGE 1: MOBILE-FRIENDLY SEARCH VIEW */
-          <section className="animate-page-enter bg-white rounded-xl shadow-sm border border-slate-200 p-5 sm:p-8 max-w-2xl mx-auto mt-1 sm:mt-4">
+      {/* MAIN CONTENT */}
+      <main className="flex-1 max-w-3xl w-full mx-auto px-4 py-6 sm:py-10">
+        {!matchedBusiness ? (
+          <div className="animate-page-enter bg-white rounded-2xl shadow-sm border border-slate-200 p-5 sm:p-8">
             <div className="mb-5 sm:mb-6">
               <h2 className="text-lg sm:text-xl font-bold text-slate-900">
                 Check Business Renewal Status
               </h2>
               <p className="text-xs sm:text-sm text-slate-600 mt-1 leading-relaxed">
                 Enter your registered <strong>Business Name</strong> and{' '}
-                <strong>Business Permit Number</strong> to verify if your business is ready for
-                renewal or has pending office clearances.
+                <strong>Plate Number</strong> to verify if your business is cleared for renewal or
+                has pending office clearances.
               </p>
               <p className="text-[11px] sm:text-xs text-slate-500 mt-2">
                 Fields marked with <span className="text-red-600 font-bold">*</span> are required.
@@ -266,7 +230,7 @@ export default function App() {
                   type="text"
                   required
                   autoComplete="off"
-                  placeholder="e.g., J&C MetalWorks Fabrication"
+                  placeholder="e.g., JOMARI APARTMENT"
                   value={businessNameInput}
                   onChange={(e) => setBusinessNameInput(e.target.value)}
                   className="w-full px-3.5 py-3 sm:py-2.5 bg-slate-50 border border-slate-300 rounded-lg text-base sm:text-sm text-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-700 focus:border-blue-700 transition"
@@ -275,255 +239,230 @@ export default function App() {
 
               <div>
                 <label
-                  htmlFor="permitNumber"
+                  htmlFor="plateNo"
                   className="block text-sm font-semibold text-slate-700 mb-1.5"
                 >
-                  Business Permit Number <span className="text-red-600">*</span>
+                  Business Plate No. <span className="text-red-600">*</span>
                 </label>
                 <input
-                  id="permitNumber"
+                  id="plateNo"
                   type="text"
                   required
                   autoComplete="off"
-                  placeholder="e.g., BP-2026-00142"
-                  value={permitNumberInput}
-                  onChange={(e) => setPermitNumberInput(e.target.value)}
+                  placeholder="e.g., 26-1"
+                  value={plateNoInput}
+                  onChange={(e) => setPlateNoInput(e.target.value)}
                   className="w-full px-3.5 py-3 sm:py-2.5 bg-slate-50 border border-slate-300 rounded-lg text-base sm:text-sm text-slate-900 uppercase placeholder:normal-case focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-700 focus:border-blue-700 transition"
                 />
               </div>
 
-              {errorMsg && (
+              {searchError && (
                 <div className="flex items-start gap-2.5 p-3.5 rounded-lg bg-red-50 border border-red-200 text-red-800 text-xs sm:text-sm leading-relaxed">
                   <AlertTriangle className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
-                  <span>{errorMsg}</span>
+                  <span>{searchError}</span>
                 </div>
               )}
 
-              <div className="pt-2 space-y-4">
-                <button
-                  type="submit"
-                  className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 px-6 py-3 bg-blue-900 hover:bg-blue-800 active:bg-blue-950 text-white text-sm sm:text-base font-semibold rounded-lg shadow-sm transition cursor-pointer"
-                >
-                  <Search className="w-4 h-4 sm:w-5 sm:h-5" />
-                  Verify Business Status
-                </button>
-
-                <p className="text-[11px] sm:text-xs text-slate-500 flex items-start sm:items-center justify-center gap-1.5 text-left sm:text-center leading-relaxed">
-                  <ShieldCheck className="w-4 h-4 text-blue-700 shrink-0 mt-0.5 sm:mt-0" />
-                  <span>
-                    For privacy, records are only displayed when both fields match exactly.
-                  </span>
-                </p>
-              </div>
-            </form>
-          </section>
-        ) : (
-          /* PAGE 2: MOBILE-FRIENDLY DEDICATED RESULTS VIEW */
-          <section className="animate-page-enter space-y-4 sm:space-y-6">
-            <div>
               <button
-                type="button"
-                onClick={handleBackToSearch}
-                className="w-full sm:w-auto min-h-[44px] inline-flex items-center justify-center sm:justify-start gap-2 px-4 py-2.5 text-sm font-semibold text-blue-900 bg-white hover:bg-blue-50 active:bg-blue-100 border border-slate-300 rounded-lg shadow-xs transition cursor-pointer"
+                type="submit"
+                disabled={isSearching}
+                className="w-full min-h-[48px] py-3 px-4 bg-blue-900 hover:bg-blue-800 disabled:bg-blue-400 text-white font-semibold text-sm sm:text-base rounded-lg shadow-sm flex items-center justify-center gap-2 transition cursor-pointer"
               >
-                <ArrowLeft className="w-4 h-4" />
-                Check Another Business
+                {isSearching ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>Verifying Record...</span>
+                  </>
+                ) : (
+                  <>
+                    <Search className="w-4 h-4" />
+                    <span>Verify Business Status</span>
+                  </>
+                )}
               </button>
-            </div>
 
-            {/* Overall Status Banner */}
-            <div
-              className={`rounded-xl border p-4 sm:p-6 shadow-sm ${
-                searchResult.isReadyForRenewal
-                  ? 'bg-emerald-50/70 border-emerald-200'
-                  : 'bg-amber-50/80 border-amber-300'
-              }`}
-            >
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
-                <div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-xs font-bold uppercase tracking-wider px-2.5 py-0.5 rounded bg-white border border-slate-200 text-slate-700">
-                      {searchResult.permitNumber}
-                    </span>
-                    <span className="text-xs text-slate-500">
-                      Updated: {searchResult.lastUpdated}
-                    </span>
-                  </div>
-                  <h2 className="text-lg sm:text-2xl font-bold text-slate-900 mt-2 leading-snug">
-                    {searchResult.businessName}
-                  </h2>
-                </div>
-
-                {/* Full-width badge on mobile for high visibility */}
-                <div
-                  className={`w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg font-bold text-xs sm:text-sm shrink-0 ${
-                    searchResult.isReadyForRenewal
-                      ? 'bg-emerald-600 text-white'
-                      : 'bg-red-600 text-white'
-                  }`}
-                >
-                  {searchResult.isReadyForRenewal ? (
-                    <>
-                      <CheckCircle2 className="w-5 h-5 shrink-0" />
-                      READY FOR RENEWAL
-                    </>
-                  ) : (
-                    <>
-                      <AlertTriangle className="w-5 h-5 shrink-0" />
-                      HOLD / NEGATIVE LIST
-                    </>
-                  )}
-                </div>
-              </div>
-
-              <p className="text-xs sm:text-sm text-slate-700 mt-4 pt-3.5 border-t border-slate-200/70 leading-relaxed">
-                {searchResult.isReadyForRenewal
-                  ? 'All regulatory clearances are verified. You may proceed directly to the BPLO Assessment & Payment Window for your business permit renewal.'
-                  : 'Your business has pending requirements or negative flags from the offices listed below. Tap each flagged office to view the missing documents you need to submit.'}
+              <p className="text-center text-[11px] sm:text-xs text-slate-500 pt-1 flex items-center justify-center gap-1.5">
+                <ShieldCheck className="w-4 h-4 text-blue-700 shrink-0" />
+                <span>For privacy, records are only displayed when both fields match.</span>
               </p>
-            </div>
+            </form>
+          </div>
+        ) : (
+          /* VERIFICATION RESULT CARD */
+          <div ref={resultRef} className="animate-page-enter space-y-5">
+            <button
+              type="button"
+              onClick={handleReset}
+              className="inline-flex items-center gap-1.5 text-sm font-semibold text-blue-900 hover:text-blue-700 transition cursor-pointer"
+            >
+              <ArrowLeft className="w-4 h-4" />
+              Check Another Business
+            </button>
 
-            {/* Clickable Offices List */}
-            <div className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
-              <div className="px-4 sm:px-6 py-3.5 sm:py-4 bg-slate-100/80 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-1">
-                <h3 className="font-bold text-slate-800 text-xs sm:text-sm uppercase tracking-wide">
-                  Department Clearances ({sortedOffices.length})
-                </h3>
-                <span className="text-[11px] sm:text-xs text-slate-500">
-                  Tap an office below to view requirements
-                </span>
+            <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+              {/* Status Banner */}
+              <div
+                className={`px-5 sm:px-7 py-5 border-b ${
+                  hasDeficiencies
+                    ? 'bg-amber-50 border-amber-200'
+                    : 'bg-emerald-50 border-emerald-200'
+                }`}
+              >
+                <div className="flex items-start gap-3.5">
+                  {hasDeficiencies ? (
+                    <AlertTriangle className="w-7 h-7 text-amber-600 shrink-0 mt-0.5" />
+                  ) : (
+                    <CheckCircle2 className="w-7 h-7 text-emerald-600 shrink-0 mt-0.5" />
+                  )}
+                  <div>
+                    <span
+                      className={`inline-block text-[11px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full mb-1.5 ${
+                        hasDeficiencies
+                          ? 'bg-amber-200/70 text-amber-900'
+                          : 'bg-emerald-200/70 text-emerald-900'
+                      }`}
+                    >
+                      {hasDeficiencies
+                        ? 'Action Required • On Negative List'
+                        : 'All Clearances Verified'}
+                    </span>
+                    <h2 className="text-lg sm:text-xl font-bold text-slate-900">
+                      {hasDeficiencies
+                        ? 'Pending Office Clearance / Compliance Required'
+                        : 'Cleared & Ready for Business Permit Renewal'}
+                    </h2>
+                    <p className="text-xs sm:text-sm text-slate-600 mt-1 leading-relaxed">
+                      {hasDeficiencies
+                        ? 'Please settle the pending requirements listed below at the respective municipal office before proceeding to BPLO renewal.'
+                        : 'Your business has no negative findings across MENRO, MHO, Municipal Engineer, and BFP.'}
+                    </p>
+                  </div>
+                </div>
               </div>
 
-              <div className="divide-y divide-slate-200">
-                {sortedOffices.map((office) => {
-                  const isFlagged = office.status === 'FLAGGED';
-                  const isExpanded = expandedOfficeId === office.id;
+              {/* Business Details Grid */}
+              <div className="p-5 sm:p-7 border-b border-slate-200 bg-slate-50/50">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-3">
+                  Registered Establishment Details
+                </h3>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 text-sm">
+                  <div className="flex items-start gap-2.5">
+                    <Building2 className="w-4 h-4 text-blue-800 shrink-0 mt-0.5" />
+                    <div>
+                      <span className="block text-xs text-slate-500">Business Name</span>
+                      <span className="font-bold text-slate-900">
+                        {matchedBusiness.business_name}
+                      </span>
+                    </div>
+                  </div>
 
-                  return (
-                    <div key={office.id} className="transition">
-                      <button
-                        type="button"
-                        onClick={(e) => toggleOffice(office.id, e)}
-                        className={`w-full px-4 sm:px-6 py-4 text-left flex items-start sm:items-center justify-between gap-3 hover:bg-slate-50 active:bg-slate-100 transition cursor-pointer ${
-                          isExpanded ? 'bg-slate-50' : ''
+                  <div className="flex items-start gap-2.5">
+                    <Hash className="w-4 h-4 text-blue-800 shrink-0 mt-0.5" />
+                    <div>
+                      <span className="block text-xs text-slate-500">Plate No. / Sticker No.</span>
+                      <span className="font-bold text-slate-900">
+                        {matchedBusiness.plate_no}
+                        {matchedBusiness.sticker_no
+                          ? ` (Sticker: ${matchedBusiness.sticker_no})`
+                          : ''}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="flex items-start gap-2.5">
+                    <MapPin className="w-4 h-4 text-blue-800 shrink-0 mt-0.5" />
+                    <div>
+                      <span className="block text-xs text-slate-500">Barangay</span>
+                      <span className="font-semibold text-slate-800">
+                        {matchedBusiness.barangay || 'Angat, Bulacan'}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="flex items-start gap-2.5">
+                    <FileCheck2 className="w-4 h-4 text-blue-800 shrink-0 mt-0.5" />
+                    <div>
+                      <span className="block text-xs text-slate-500">
+                        Previous Record / Date Issued
+                      </span>
+                      <span className="font-semibold text-slate-800">
+                        {matchedBusiness.status || 'RENEWAL'}
+                        {matchedBusiness.date_issued ? ` • ${matchedBusiness.date_issued}` : ''}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* 4-Department Clearance Breakdown */}
+              <div className="p-5 sm:p-7">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-3.5">
+                  Departmental Clearance Checklist
+                </h3>
+
+                <div className="space-y-3">
+                  {OFFICES.map((office) => {
+                    const hits = officeHits.filter((item) => item.department === office.code);
+                    const hasHit = hits.length > 0;
+
+                    return (
+                      <div
+                        key={office.code}
+                        className={`p-3.5 sm:p-4 rounded-xl border ${
+                          hasHit
+                            ? 'bg-red-50/70 border-red-200'
+                            : 'bg-emerald-50/40 border-emerald-200/80'
                         }`}
                       >
-                        <div className="flex items-start gap-3 min-w-0">
-                          {isFlagged ? (
-                            <div className="p-2 rounded-lg bg-red-100 text-red-700 shrink-0 mt-0.5">
-                              <XCircle className="w-5 h-5" />
-                            </div>
-                          ) : (
-                            <div className="p-2 rounded-lg bg-emerald-100 text-emerald-700 shrink-0 mt-0.5">
-                              <CheckCircle2 className="w-5 h-5" />
-                            </div>
-                          )}
-
-                          <div className="min-w-0">
-                            {/* Visible Mobile Status Pill above office title */}
-                            <span
-                              className={`inline-block sm:hidden text-[10px] font-bold px-2 py-0.5 rounded-full mb-1 ${
-                                isFlagged
-                                  ? 'bg-red-100 text-red-800 border border-red-200'
-                                  : 'bg-emerald-100 text-emerald-800 border border-emerald-200'
-                              }`}
-                            >
-                              {isFlagged ? 'ACTION REQUIRED' : 'CLEARED'}
-                            </span>
-
-                            <h4 className="font-bold text-slate-900 text-sm sm:text-base leading-snug">
-                              {office.name}
-                            </h4>
-                            <p
-                              className={`text-xs sm:text-sm mt-1 leading-relaxed ${
-                                isFlagged ? 'text-red-700 font-medium' : 'text-slate-500'
-                              }`}
-                            >
-                              {office.summary}
-                            </p>
-                          </div>
-                        </div>
-
-                        <div className="flex items-center gap-3 shrink-0 mt-1 sm:mt-0">
-                          <span
-                            className={`hidden sm:inline-block text-xs font-bold px-2.5 py-1 rounded-full ${
-                              isFlagged
-                                ? 'bg-red-100 text-red-800 border border-red-200'
-                                : 'bg-emerald-100 text-emerald-800 border border-emerald-200'
-                            }`}
-                          >
-                            {isFlagged ? 'ACTION REQUIRED' : 'CLEARED'}
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-bold text-xs sm:text-sm text-slate-900">
+                            {office.name}
                           </span>
-                          {isExpanded ? (
-                            <ChevronUp className="w-5 h-5 text-slate-500" />
+                          {hasHit ? (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold bg-red-100 text-red-800 shrink-0">
+                              <XCircle className="w-3.5 h-3.5" />
+                              Pending / Hold
+                            </span>
                           ) : (
-                            <ChevronDown className="w-5 h-5 text-slate-500" />
+                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800 shrink-0">
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                              Cleared
+                            </span>
                           )}
                         </div>
-                      </button>
 
-                      {isExpanded && (
-                        <div className="animate-panel-expand px-4 sm:px-6 pb-5 pt-2 bg-slate-50/70 border-t border-slate-100">
-                          {isFlagged ? (
-                            <div className="ml-0 sm:ml-12 p-4 rounded-lg bg-white border border-red-200 space-y-4">
-                              <div>
-                                <h5 className="text-xs font-bold uppercase tracking-wider text-red-700 flex items-center gap-1.5">
-                                  <FileText className="w-4 h-4 shrink-0" />
-                                  Missing / Lacking Requirements
-                                </h5>
-                                <ul className="mt-2.5 space-y-2">
-                                  {office.missingRequirements.map((req, idx) => (
-                                    <li
-                                      key={idx}
-                                      className="text-xs sm:text-sm text-slate-800 flex items-start gap-2 leading-relaxed"
-                                    >
-                                      <span className="text-red-600 font-bold">•</span>
-                                      <span>{req}</span>
-                                    </li>
-                                  ))}
-                                </ul>
+                        {hasHit && (
+                          <div className="mt-2 pt-2 border-t border-red-200/70 space-y-1.5 text-xs sm:text-sm text-red-900">
+                            {hits.map((h, i) => (
+                              <div key={h.id || i}>
+                                <strong>Findings / Remarks:</strong> {h.remarks}
+                                {h.status && h.status !== 'Pending'
+                                  ? ` (Status: ${h.status})`
+                                  : ''}
                               </div>
-
-                              <div className="pt-3 border-t border-slate-100">
-                                <h5 className="text-xs font-bold uppercase tracking-wider text-blue-900 flex items-center gap-1.5">
-                                  <ArrowRight className="w-4 h-4 shrink-0" />
-                                  What You Need To Do / Submit
-                                </h5>
-                                <p className="text-xs sm:text-sm text-slate-700 mt-1.5 leading-relaxed">
-                                  {office.actionRequired}
-                                </p>
-                              </div>
-                            </div>
-                          ) : (
-                            <div className="ml-0 sm:ml-12 p-3.5 rounded-lg bg-emerald-50/60 border border-emerald-200 text-xs sm:text-sm text-emerald-900 leading-relaxed">
-                              {office.actionRequired}
-                            </div>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
             </div>
-          </section>
+          </div>
         )}
       </main>
 
-      {/* Compact Single-Line Footer */}
-      <footer className="bg-white border-t border-slate-200 py-3 mt-auto">
-        <div className="max-w-4xl mx-auto px-3 flex flex-col sm:flex-row items-center justify-between gap-1 text-center text-[10px] sm:text-xs text-slate-500">
-          <span className="leading-tight">
-            Business Permits and Licensing Office • Official Renewal Verification System
-          </span>
+      {/* FOOTER */}
+      <footer className="w-full border-t border-slate-200 bg-white py-4 px-4 text-xs text-slate-500">
+        <div className="max-w-5xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-2">
+          <span>Business Permit and Licensing Office • Official Renewal Verification System</span>
           <button
             type="button"
             onClick={() => {
               window.location.hash = 'admin';
-              setIsAdminMode(true);
-              window.scrollTo(0, 0);
             }}
-            className="text-[10px] sm:text-xs text-slate-400 hover:text-blue-800 transition cursor-pointer"
+            className="text-slate-500 hover:text-blue-900 font-medium transition cursor-pointer"
           >
             BPLO Staff Portal
           </button>
