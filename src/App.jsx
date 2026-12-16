@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Search,
   ShieldCheck,
@@ -13,6 +13,7 @@ import {
   ArrowRight,
   ArrowLeft
 } from 'lucide-react';
+import AdminPortal from './AdminPortal';
 
 // TEMPORARY MOCK DATA (Papalitan natin ng actual CSV / Database data later)
 const MOCK_BUSINESSES = [
@@ -99,11 +100,34 @@ const MOCK_BUSINESSES = [
 ];
 
 export default function App() {
+  const [isAdminMode, setIsAdminMode] = useState(
+    window.location.hash === '#admin'
+  );
   const [businessNameInput, setBusinessNameInput] = useState('');
   const [permitNumberInput, setPermitNumberInput] = useState('');
   const [searchResult, setSearchResult] = useState(null);
   const [errorMsg, setErrorMsg] = useState('');
   const [expandedOfficeId, setExpandedOfficeId] = useState(null);
+
+  // Sync kapag nag-type ng #admin sa URL bar o nag-back button sa browser
+  useEffect(() => {
+    const handleHashChange = () => {
+      setIsAdminMode(window.location.hash === '#admin');
+    };
+    window.addEventListener('hashchange', handleHashChange);
+    return () => window.removeEventListener('hashchange', handleHashChange);
+  }, []);
+
+  if (isAdminMode) {
+    return (
+      <AdminPortal
+        onExitAdmin={() => {
+          window.location.hash = '';
+          setIsAdminMode(false);
+        }}
+      />
+    );
+  }
 
   const handleSearch = (e) => {
     e.preventDefault();
@@ -185,7 +209,7 @@ export default function App() {
         </div>
       </header>
 
-      {/* Main Content: Switches cleanly between Search Page and Results Page */}
+      {/* Main Content */}
       <main className="flex-1 max-w-4xl w-full mx-auto px-4 py-8">
         {!searchResult ? (
           /* PAGE 1: SEARCH VIEW */
@@ -264,7 +288,6 @@ export default function App() {
         ) : (
           /* PAGE 2: DEDICATED RESULTS VIEW */
           <section className="space-y-6">
-            {/* Back Navigation Bar */}
             <div>
               <button
                 type="button"
@@ -276,7 +299,6 @@ export default function App() {
               </button>
             </div>
 
-            {/* Overall Status Banner */}
             <div
               className={`rounded-xl border p-6 shadow-sm ${
                 searchResult.isReadyForRenewal
@@ -299,7 +321,6 @@ export default function App() {
                   </h2>
                 </div>
 
-                {/* Status Badge */}
                 <div
                   className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-lg font-bold text-sm shrink-0 ${
                     searchResult.isReadyForRenewal
@@ -328,7 +349,6 @@ export default function App() {
               </p>
             </div>
 
-            {/* Clickable Offices List */}
             <div className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
               <div className="px-6 py-4 bg-slate-100/80 border-b border-slate-200 flex items-center justify-between">
                 <h3 className="font-bold text-slate-800 text-sm uppercase tracking-wide">
@@ -444,10 +464,20 @@ export default function App() {
         )}
       </main>
 
-      {/* Footer */}
+      {/* Single Clean Footer */}
       <footer className="bg-white border-t border-slate-200 py-5 mt-12">
-        <div className="max-w-4xl mx-auto px-4 text-center text-xs text-slate-500">
-          Business Permits and Licensing Office • Official Renewal Verification System
+        <div className="max-w-4xl mx-auto px-4 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-slate-500">
+          <span>Business Permits and Licensing Office • Official Renewal Verification System</span>
+          <button
+            type="button"
+            onClick={() => {
+              window.location.hash = 'admin';
+              setIsAdminMode(true);
+            }}
+            className="text-slate-400 hover:text-blue-800 transition cursor-pointer"
+          >
+            BPLO Staff Portal
+          </button>
         </div>
       </footer>
     </div>
