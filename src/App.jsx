@@ -383,7 +383,7 @@ export default function App() {
       </header>
 
       {/* MAIN CONTENT */}
-      <main className="flex-1 max-w-3xl w-full mx-auto px-4 py-6 sm:py-10">
+      <main className="flex-1 max-w-3xl w-full mx-auto px-4 py-4 sm:py-6">
         {!matchedBusiness ? (
           <div className="animate-page-enter bg-white rounded-2xl shadow-sm border border-slate-200 p-5 sm:p-8">
             <div className="mb-5 sm:mb-6">
