@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import * as XLSX from 'xlsx';
 import {
   Lock,
@@ -8,6 +8,7 @@ import {
   FileSpreadsheet,
   CheckCircle2,
   AlertTriangle,
+  AlertCircle,
   LogOut,
   ShieldAlert,
   ArrowLeft,
@@ -20,9 +21,35 @@ import {
   Loader2,
   ListChecks,
   RotateCcw,
-  Check
+  Check,
+  X,
+  Layers
 } from 'lucide-react';
 import { supabase } from './supabaseClient';
+
+// Kaparehong normalization logic ng App.jsx para 100% consistent ang matching
+const normalizeText = (str) =>
+  String(str || '')
+    .toLowerCase()
+    .replace(/\([^)]*\)/g, '')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+const getBlanketBrand = (name) => {
+  const norm = normalizeText(name);
+  if (norm.startsWith('all ')) {
+    const brand = norm.slice(4).trim();
+    if (brand.length >= 3) return brand;
+  }
+  return '';
+};
+
+const matchesBlanketBrand = (bizNormName, brand) => {
+  if (!bizNormName || !brand) return false;
+  const words = bizNormName.split(' ');
+  return words.includes(brand) || bizNormName.startsWith(brand);
+};
 
 export default function AdminPortal({ onExitAdmin }) {
   const [session, setSession] = useState(null);
@@ -36,6 +63,8 @@ export default function AdminPortal({ onExitAdmin }) {
 
   const [activeTab, setActiveTab] = useState('masterlist'); // 'masterlist' | 'negative'
   const [totalBusinessesCount, setTotalBusinessesCount] = useState(0);
+  const [masterlist, setMasterlist] = useState([]);
+  const [isLoadingMasterlist, setIsLoadingMasterlist] = useState(false);
 
   // Masterlist Importer State
   const [selectedFile, setSelectedFile] = useState(null);
@@ -58,13 +87,21 @@ export default function AdminPortal({ onExitAdmin }) {
   const [filterOffice, setFilterOffice] = useState('ALL');
   const [searchNegQuery, setSearchNegQuery] = useState('');
 
+  // Autocomplete State
+  const [showSuggestions, setShowSuggestions] = useState(false);
+  const suggestionsWrapperRef = useRef(null);
+
+  // Confirmation Modal State para sa Clear / Reopen / Delete
+  const [confirmAction, setConfirmAction] = useState(null); // { type: 'clear' | 'reopen' | 'delete', item }
+  const [isProcessingAction, setIsProcessingAction] = useState(false);
+
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
       setSession(session);
       setAuthLoading(false);
       if (session) {
         fetchNegativeList();
-        fetchBusinessCount();
+        fetchMasterlist();
       }
     });
 
@@ -74,18 +111,60 @@ export default function AdminPortal({ onExitAdmin }) {
       setSession(session);
       if (session) {
         fetchNegativeList();
-        fetchBusinessCount();
+        fetchMasterlist();
       }
     });
 
     return () => subscription.unsubscribe();
   }, []);
 
-  const fetchBusinessCount = async () => {
-    const { count } = await supabase
-      .from('businesses')
-      .select('*', { count: 'exact', head: true });
-    if (typeof count === 'number') setTotalBusinessesCount(count);
+  // Isara ang autocomplete dropdown kapag nag-click sa labas
+  useEffect(() => {
+    const handleClickOutside = (e) => {
+      if (
+        suggestionsWrapperRef.current &&
+        !suggestionsWrapperRef.current.contains(e.target)
+      ) {
+        setShowSuggestions(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
+
+  // Paginated fetch para makuha lahat ng records (>1,000 rows default limit ng Supabase)
+  const fetchMasterlist = async () => {
+    setIsLoadingMasterlist(true);
+    try {
+      const pageSize = 1000;
+      let from = 0;
+      let allRows = [];
+
+      while (true) {
+        const { data, error } = await supabase
+          .from('businesses')
+          .select('business_name, barangay, plate_no')
+          .order('business_name', { ascending: true })
+          .range(from, from + pageSize - 1);
+
+        if (error) throw error;
+        if (!data || data.length === 0) break;
+
+        allRows = allRows.concat(data);
+        if (data.length < pageSize || from >= 50000) break;
+        from += pageSize;
+      }
+
+      setMasterlist(allRows);
+      setTotalBusinessesCount(allRows.length);
+    } catch (err) {
+      const { count } = await supabase
+        .from('businesses')
+        .select('*', { count: 'exact', head: true });
+      if (typeof count === 'number') setTotalBusinessesCount(count);
+    } finally {
+      setIsLoadingMasterlist(false);
+    }
   };
 
   const fetchNegativeList = async () => {
@@ -94,6 +173,101 @@ export default function AdminPortal({ onExitAdmin }) {
       .select('*')
       .order('created_at', { ascending: false });
     if (data) setNegativeRecords(data);
+  };
+
+  // Precomputed normalized index para mabilis ang cross-check
+  const masterIndex = useMemo(() => {
+    const byNorm = new Map();
+    const list = masterlist.map((b) => {
+      const norm = normalizeText(b.business_name);
+      if (norm) {
+        if (!byNorm.has(norm)) byNorm.set(norm, []);
+        byNorm.get(norm).push(b);
+      }
+      return {
+        ...b,
+        norm,
+        plateLower: String(b.plate_no || '').toLowerCase()
+      };
+    });
+    return { byNorm, list };
+  }, [masterlist]);
+
+  // Helper para i-check ang status ng isang negative record laban sa Masterlist
+  const getMasterMatchInfo = (businessName, ownerName = '') => {
+    const normBiz = normalizeText(businessName);
+    const normOwner = normalizeText(ownerName);
+    const brand = getBlanketBrand(businessName);
+
+    if (brand) {
+      const branchMatches = masterIndex.list.filter((b) =>
+        matchesBlanketBrand(b.norm, brand)
+      );
+      return { type: 'blanket', matches: branchMatches, brand };
+    }
+
+    const bizMatches = normBiz ? masterIndex.byNorm.get(normBiz) || [] : [];
+    const ownerMatches =
+      normOwner && normOwner !== normBiz ? masterIndex.byNorm.get(normOwner) || [] : [];
+    const combined = [...bizMatches, ...ownerMatches];
+
+    if (combined.length > 0) {
+      return { type: 'matched', matches: combined, brand: '' };
+    }
+
+    return { type: 'unlisted', matches: [], brand: '' };
+  };
+
+  // Live Cross-Check status para sa form input
+  const currentMatchInfo = useMemo(() => {
+    if (!negBusinessName.trim() && !negOwnerName.trim()) return null;
+    return getMasterMatchInfo(negBusinessName, negOwnerName);
+  }, [negBusinessName, negOwnerName, masterIndex]);
+
+  // Live Autocomplete Suggestions (hanggang 8 items)
+  const autocompleteSuggestions = useMemo(() => {
+    const rawQuery = negBusinessName.trim().toLowerCase();
+    const normQuery = normalizeText(negBusinessName);
+    if (!normQuery || normQuery.length < 2 || getBlanketBrand(negBusinessName)) {
+      return [];
+    }
+
+    const startsWithMatches = [];
+    const containsMatches = [];
+
+    for (const item of masterIndex.list) {
+      if (item.norm.startsWith(normQuery)) {
+        startsWithMatches.push(item);
+      } else if (
+        item.norm.includes(normQuery) ||
+        (rawQuery.length >= 2 && item.plateLower.includes(rawQuery))
+      ) {
+        containsMatches.push(item);
+      }
+      if (startsWithMatches.length >= 8) break;
+    }
+
+    return [...startsWithMatches, ...containsMatches].slice(0, 8);
+  }, [negBusinessName, masterIndex]);
+
+  // Duplicate Active Hold Warning (same department + same normalized business name)
+  const existingActiveDuplicates = useMemo(() => {
+    const normInput = normalizeText(negBusinessName);
+    if (!normInput) return [];
+    return negativeRecords.filter(
+      (item) =>
+        !item.is_resolved &&
+        item.department === department &&
+        normalizeText(item.business_name) === normInput
+    );
+  }, [negBusinessName, department, negativeRecords]);
+
+  const handleSelectSuggestion = (biz) => {
+    setNegBusinessName(biz.business_name);
+    if (biz.barangay) {
+      setNegBarangay(biz.barangay);
+    }
+    setShowSuggestions(false);
   };
 
   const handleLogin = async (e) => {
@@ -218,7 +392,7 @@ export default function AdminPortal({ onExitAdmin }) {
       }
 
       setSyncMessage(`Successfully synced ${deduped.length} business records to Supabase!`);
-      fetchBusinessCount();
+      await fetchMasterlist();
     } catch (err) {
       setParseError(err.message || 'Database sync failed.');
     } finally {
@@ -279,7 +453,14 @@ export default function AdminPortal({ onExitAdmin }) {
         const { error } = await supabase.from('negative_list').insert(mapped);
         if (error) throw error;
 
-        setNegFeedback(`Imported ${mapped.length} records into ${department} Negative List!`);
+        const unlistedCount = mapped.filter(
+          (row) => getMasterMatchInfo(row.business_name, row.owner_name).type === 'unlisted'
+        ).length;
+        const matchedCount = mapped.length - unlistedCount;
+
+        setNegFeedback(
+          `Imported ${mapped.length} records into ${department} Negative List (${matchedCount} matched Masterlist/Blanket, ${unlistedCount} unlisted).`
+        );
         fetchNegativeList();
       } catch (err) {
         setNegFeedback(`Bulk import error: ${err.message}`);
@@ -293,11 +474,15 @@ export default function AdminPortal({ onExitAdmin }) {
     setNegFeedback('');
     setIsSavingNeg(true);
 
+    const trimmedName = negBusinessName.trim();
+    const trimmedOwner = negOwnerName.trim();
+    const matchInfo = getMasterMatchInfo(trimmedName, trimmedOwner);
+
     const { error } = await supabase.from('negative_list').insert([
       {
         department,
-        business_name: negBusinessName.trim(),
-        owner_name: negOwnerName.trim(),
+        business_name: trimmedName,
+        owner_name: trimmedOwner,
         barangay: negBarangay.trim(),
         remarks: negRemarks.trim(),
         status: negStatus.trim() || 'Pending',
@@ -308,28 +493,55 @@ export default function AdminPortal({ onExitAdmin }) {
     if (error) {
       setNegFeedback(`Error: ${error.message}`);
     } else {
-      setNegFeedback(`Added "${negBusinessName}" to ${department} Negative List.`);
+      const tag =
+        matchInfo.type === 'matched'
+          ? 'Matched in Masterlist'
+          : matchInfo.type === 'blanket'
+          ? `Blanket Rule: ${matchInfo.matches.length} match(es)`
+          : 'Saved as Unlisted / Watchlist';
+
+      setNegFeedback(`Added "${trimmedName}" to ${department} Negative List (${tag}).`);
       setNegBusinessName('');
       setNegOwnerName('');
       setNegBarangay('');
       setNegRemarks('');
       setNegStatus('Pending');
+      setShowSuggestions(false);
       fetchNegativeList();
     }
     setIsSavingNeg(false);
   };
 
-  const handleToggleResolved = async (item) => {
-    await supabase
-      .from('negative_list')
-      .update({ is_resolved: !item.is_resolved })
-      .eq('id', item.id);
-    fetchNegativeList();
-  };
+  // Executes confirmed Clear, Reopen, or Delete action
+  const executeConfirmedAction = async () => {
+    if (!confirmAction) return;
+    setIsProcessingAction(true);
 
-  const handleDeleteNegativeEntry = async (id) => {
-    await supabase.from('negative_list').delete().eq('id', id);
-    fetchNegativeList();
+    try {
+      const { type, item } = confirmAction;
+
+      if (type === 'clear' || type === 'reopen') {
+        const { error } = await supabase
+          .from('negative_list')
+          .update({ is_resolved: type === 'clear' })
+          .eq('id', item.id);
+        if (error) throw error;
+      } else if (type === 'delete') {
+        const { error } = await supabase
+          .from('negative_list')
+          .delete()
+          .eq('id', item.id);
+        if (error) throw error;
+      }
+
+      await fetchNegativeList();
+      setConfirmAction(null);
+    } catch (err) {
+      setNegFeedback(`Action failed: ${err.message}`);
+      setConfirmAction(null);
+    } finally {
+      setIsProcessingAction(false);
+    }
   };
 
   const filteredNegativeRecords = negativeRecords.filter((item) => {
@@ -556,7 +768,10 @@ export default function AdminPortal({ onExitAdmin }) {
                     <input
                       type="file"
                       accept=".xlsx,.xls,.csv"
-                      onChange={(e) => processSpreadsheetFile(e.target.files?.[0])}
+                      onChange={(e) => {
+                        processSpreadsheetFile(e.target.files?.[0]);
+                        e.target.value = '';
+                      }}
                       className="hidden"
                     />
                   </label>
@@ -673,7 +888,10 @@ export default function AdminPortal({ onExitAdmin }) {
                     <input
                       type="file"
                       accept=".xlsx,.xls,.csv"
-                      onChange={(e) => handleBulkNegativeUpload(e.target.files?.[0])}
+                      onChange={(e) => {
+                        handleBulkNegativeUpload(e.target.files?.[0]);
+                        e.target.value = '';
+                      }}
                       className="hidden"
                     />
                   </label>
@@ -695,18 +913,140 @@ export default function AdminPortal({ onExitAdmin }) {
                   </select>
                 </div>
 
-                <div>
-                  <label className="block text-xs font-bold uppercase text-slate-600 mb-1">
-                    Business / Establishment Name <span className="text-red-600">*</span>
-                  </label>
+                {/* BUSINESS NAME + LIVE AUTOCOMPLETE + SOFT CROSS-CHECK */}
+                <div ref={suggestionsWrapperRef} className="relative">
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="block text-xs font-bold uppercase text-slate-600">
+                      Business / Establishment Name <span className="text-red-600">*</span>
+                    </label>
+                    {isLoadingMasterlist && (
+                      <span className="text-[10px] text-slate-400 inline-flex items-center gap-1">
+                        <Loader2 className="w-3 h-3 animate-spin" />
+                        Indexing...
+                      </span>
+                    )}
+                  </div>
+
                   <input
                     type="text"
                     required
-                    placeholder="e.g., Marshall Poultry Farm 1 or All ALFAMART"
+                    autoComplete="off"
+                    placeholder="Type name or plate no. (e.g., All ALFAMART)"
                     value={negBusinessName}
-                    onChange={(e) => setNegBusinessName(e.target.value)}
+                    onFocus={() => setShowSuggestions(true)}
+                    onChange={(e) => {
+                      setNegBusinessName(e.target.value);
+                      setShowSuggestions(true);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Escape') setShowSuggestions(false);
+                    }}
                     className="w-full px-3 py-2.5 bg-slate-50 border border-slate-300 rounded-lg text-sm focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-800"
                   />
+
+                  {/* Autocomplete Dropdown */}
+                  {showSuggestions && autocompleteSuggestions.length > 0 && (
+                    <div className="absolute z-30 left-0 right-0 mt-1 bg-white border border-slate-200 rounded-xl shadow-lg max-h-60 overflow-y-auto divide-y divide-slate-100">
+                      <div className="px-3 py-1.5 bg-slate-50 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                        Masterlist Suggestions (Click to auto-fill)
+                      </div>
+                      {autocompleteSuggestions.map((biz, idx) => (
+                        <button
+                          key={`${biz.business_name}-${biz.plate_no}-${idx}`}
+                          type="button"
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() => handleSelectSuggestion(biz)}
+                          className="w-full text-left px-3 py-2 hover:bg-blue-50 transition cursor-pointer"
+                        >
+                          <div className="text-xs font-semibold text-slate-900 truncate">
+                            {biz.business_name}
+                          </div>
+                          <div className="text-[11px] text-slate-500 flex items-center gap-2">
+                            <span className="font-mono text-blue-800">
+                              Plate: {biz.plate_no}
+                            </span>
+                            {biz.barangay && <span>• {biz.barangay}</span>}
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Soft Cross-Check Indicator Badge */}
+                  {currentMatchInfo && !isLoadingMasterlist && (
+                    <div className="mt-2 space-y-1.5">
+                      {currentMatchInfo.type === 'matched' && (
+                        <div className="flex items-start gap-2 p-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs leading-snug">
+                          <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                          <div>
+                            <span className="font-bold">Matched in Masterlist</span>
+                            {currentMatchInfo.matches.length === 1 ? (
+                              <span className="block text-[11px] text-emerald-800 mt-0.5">
+                                Plate: <span className="font-mono">{currentMatchInfo.matches[0].plate_no}</span>
+                                {currentMatchInfo.matches[0].barangay
+                                  ? ` • ${currentMatchInfo.matches[0].barangay}`
+                                  : ''}
+                              </span>
+                            ) : (
+                              <span className="block text-[11px] text-emerald-800 mt-0.5">
+                                Matches {currentMatchInfo.matches.length} entries in the 2026 Masterlist.
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      )}
+
+                      {currentMatchInfo.type === 'blanket' && (
+                        <div
+                          className={`flex items-start gap-2 p-2.5 rounded-lg border text-xs leading-snug ${
+                            currentMatchInfo.matches.length > 0
+                              ? 'bg-indigo-50 border-indigo-200 text-indigo-900'
+                              : 'bg-amber-50 border-amber-200 text-amber-900'
+                          }`}
+                        >
+                          <Layers className="w-4 h-4 shrink-0 mt-0.5" />
+                          <div>
+                            <span className="font-bold">
+                              Blanket Rule •{' '}
+                              {currentMatchInfo.matches.length > 0
+                                ? `Matches ${currentMatchInfo.matches.length} branch(es) in Masterlist`
+                                : 'No matching branches yet in Masterlist'}
+                            </span>
+                            <span className="block text-[11px] opacity-85 mt-0.5">
+                              Automatically flags matching &ldquo;{currentMatchInfo.brand.toUpperCase()}&rdquo; businesses on verification.
+                            </span>
+                          </div>
+                        </div>
+                      )}
+
+                      {currentMatchInfo.type === 'unlisted' && (
+                        <div className="flex items-start gap-2 p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-xs leading-snug">
+                          <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                          <div>
+                            <span className="font-bold">Not found in 2026 Masterlist</span>
+                            <span className="block text-[11px] text-amber-800 mt-0.5">
+                              Will still save as Unlisted / Watchlist. Double-check spelling if this business is registered.
+                            </span>
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Duplicate Active Hold Warning */}
+                      {existingActiveDuplicates.length > 0 && (
+                        <div className="flex items-start gap-2 p-2.5 rounded-lg bg-orange-50 border border-orange-200 text-orange-900 text-xs leading-snug">
+                          <AlertCircle className="w-4 h-4 text-orange-600 shrink-0 mt-0.5" />
+                          <div>
+                            <span className="font-bold">
+                              Already has {existingActiveDuplicates.length} active hold(s) in {department}
+                            </span>
+                            <span className="block text-[11px] text-orange-800 mt-0.5 truncate">
+                              Existing: &ldquo;{existingActiveDuplicates[0].remarks}&rdquo;
+                            </span>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
 
                 <div>
@@ -765,7 +1105,7 @@ export default function AdminPortal({ onExitAdmin }) {
                 </div>
 
                 {negFeedback && (
-                  <p className="text-xs font-semibold text-blue-900 bg-blue-50 p-2.5 rounded-lg border border-blue-200">
+                  <p className="text-xs font-semibold text-blue-900 bg-blue-50 p-2.5 rounded-lg border border-blue-200 leading-relaxed">
                     {negFeedback}
                   </p>
                 )}
@@ -829,65 +1169,94 @@ export default function AdminPortal({ onExitAdmin }) {
                         </td>
                       </tr>
                     ) : (
-                      filteredNegativeRecords.map((item) => (
-                        <tr
-                          key={item.id}
-                          className={
-                            item.is_resolved ? 'bg-slate-50/70 opacity-60' : 'hover:bg-slate-50'
-                          }
-                        >
-                          <td className="py-3 px-4 font-bold text-blue-900 align-top">
-                            {item.department}
-                            {item.is_resolved && (
-                              <span className="block text-[10px] font-semibold text-emerald-700">
-                                CLEARED
-                              </span>
-                            )}
-                          </td>
-                          <td className="py-3 px-4 align-top">
-                            <div className="font-semibold text-slate-900">
-                              {item.business_name}
-                            </div>
-                            {item.owner_name && (
-                              <div className="text-xs text-slate-500">
-                                Owner: {item.owner_name}
-                              </div>
-                            )}
-                            {item.barangay && (
-                              <div className="text-[11px] text-slate-400">{item.barangay}</div>
-                            )}
-                          </td>
-                          <td className="py-3 px-4 text-red-800 align-top">{item.remarks}</td>
-                          <td className="py-3 px-4 text-right align-top whitespace-nowrap">
-                            <button
-                              type="button"
-                              onClick={() => handleToggleResolved(item)}
-                              className={`p-1.5 rounded transition cursor-pointer mr-1 ${
-                                item.is_resolved
-                                  ? 'text-amber-600 hover:bg-amber-50'
-                                  : 'text-emerald-600 hover:bg-emerald-50'
-                              }`}
-                              title={
-                                item.is_resolved ? 'Reopen Negative Hold' : 'Mark as Cleared'
-                              }
-                            >
-                              {item.is_resolved ? (
-                                <RotateCcw className="w-4 h-4" />
-                              ) : (
-                                <Check className="w-4 h-4" />
+                      filteredNegativeRecords.map((item) => {
+                        const rowMatch = !isLoadingMasterlist
+                          ? getMasterMatchInfo(item.business_name, item.owner_name)
+                          : null;
+
+                        return (
+                          <tr
+                            key={item.id}
+                            className={
+                              item.is_resolved ? 'bg-slate-50/70 opacity-60' : 'hover:bg-slate-50'
+                            }
+                          >
+                            <td className="py-3 px-4 font-bold text-blue-900 align-top">
+                              {item.department}
+                              {item.is_resolved && (
+                                <span className="block text-[10px] font-semibold text-emerald-700">
+                                  CLEARED
+                                </span>
                               )}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleDeleteNegativeEntry(item.id)}
-                              className="p-1.5 text-slate-400 hover:text-red-600 transition cursor-pointer"
-                              title="Delete Record"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
-                          </td>
-                        </tr>
-                      ))
+                            </td>
+                            <td className="py-3 px-4 align-top">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="font-semibold text-slate-900">
+                                  {item.business_name}
+                                </span>
+                                {rowMatch?.type === 'blanket' && (
+                                  <span
+                                    className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold bg-indigo-100 text-indigo-800"
+                                    title={`Blanket rule matching ${rowMatch.matches.length} business(es) in Masterlist`}
+                                  >
+                                    ALL ({rowMatch.matches.length})
+                                  </span>
+                                )}
+                                {rowMatch?.type === 'unlisted' && (
+                                  <span
+                                    className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-100 text-amber-800"
+                                    title="Not found in current 2026 Masterlist — check spelling or unregistered"
+                                  >
+                                    UNLISTED
+                                  </span>
+                                )}
+                              </div>
+                              {item.owner_name && (
+                                <div className="text-xs text-slate-500">
+                                  Owner: {item.owner_name}
+                                </div>
+                              )}
+                              {item.barangay && (
+                                <div className="text-[11px] text-slate-400">{item.barangay}</div>
+                              )}
+                            </td>
+                            <td className="py-3 px-4 text-red-800 align-top">{item.remarks}</td>
+                            <td className="py-3 px-4 text-right align-top whitespace-nowrap">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setConfirmAction({
+                                    type: item.is_resolved ? 'reopen' : 'clear',
+                                    item
+                                  })
+                                }
+                                className={`p-1.5 rounded transition cursor-pointer mr-1 ${
+                                  item.is_resolved
+                                    ? 'text-amber-600 hover:bg-amber-50'
+                                    : 'text-emerald-600 hover:bg-emerald-50'
+                                }`}
+                                title={
+                                  item.is_resolved ? 'Reopen Negative Hold' : 'Mark as Cleared'
+                                }
+                              >
+                                {item.is_resolved ? (
+                                  <RotateCcw className="w-4 h-4" />
+                                ) : (
+                                  <Check className="w-4 h-4" />
+                                )}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmAction({ type: 'delete', item })}
+                                className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded transition cursor-pointer"
+                                title="Delete Record"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })
                     )}
                   </tbody>
                 </table>
@@ -896,6 +1265,111 @@ export default function AdminPortal({ onExitAdmin }) {
           </div>
         )}
       </main>
+
+      {/* CONFIRMATION MODAL */}
+      {confirmAction && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="animate-page-enter bg-white rounded-2xl shadow-xl border border-slate-200 max-w-md w-full overflow-hidden">
+            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <div
+                  className={`p-2 rounded-lg ${
+                    confirmAction.type === 'delete'
+                      ? 'bg-red-100 text-red-700'
+                      : confirmAction.type === 'clear'
+                      ? 'bg-emerald-100 text-emerald-700'
+                      : 'bg-amber-100 text-amber-700'
+                  }`}
+                >
+                  {confirmAction.type === 'delete' ? (
+                    <Trash2 className="w-5 h-5" />
+                  ) : confirmAction.type === 'clear' ? (
+                    <CheckCircle2 className="w-5 h-5" />
+                  ) : (
+                    <RotateCcw className="w-5 h-5" />
+                  )}
+                </div>
+                <h3 className="font-bold text-slate-900 text-base">
+                  {confirmAction.type === 'delete'
+                    ? 'Delete Negative Record?'
+                    : confirmAction.type === 'clear'
+                    ? 'Mark Record as Cleared?'
+                    : 'Reopen Negative Hold?'}
+                </h3>
+              </div>
+
+              <button
+                type="button"
+                disabled={isProcessingAction}
+                onClick={() => setConfirmAction(null)}
+                className="p-1 text-slate-400 hover:text-slate-600 rounded-lg cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-3 text-sm text-slate-600">
+              <p>
+                {confirmAction.type === 'delete'
+                  ? 'Are you sure you want to permanently delete this entry? This action cannot be undone.'
+                  : confirmAction.type === 'clear'
+                  ? 'Confirm that this business has complied with the department requirement. It will no longer appear as on-hold on the public verification portal.'
+                  : 'This will put the business back on active hold on the public verification portal.'}
+              </p>
+
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs space-y-1">
+                <div>
+                  <span className="font-bold text-slate-700">Office:</span>{' '}
+                  <span className="font-bold text-blue-900">{confirmAction.item.department}</span>
+                </div>
+                <div>
+                  <span className="font-bold text-slate-700">Business:</span>{' '}
+                  <span className="font-semibold text-slate-900">
+                    {confirmAction.item.business_name}
+                  </span>
+                </div>
+                <div>
+                  <span className="font-bold text-slate-700">Remarks:</span>{' '}
+                  <span className="text-red-800">{confirmAction.item.remarks}</span>
+                </div>
+              </div>
+            </div>
+
+            <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-2.5">
+              <button
+                type="button"
+                disabled={isProcessingAction}
+                onClick={() => setConfirmAction(null)}
+                className="px-4 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 text-xs sm:text-sm font-semibold transition cursor-pointer"
+              >
+                Cancel
+              </button>
+
+              <button
+                type="button"
+                disabled={isProcessingAction}
+                onClick={executeConfirmedAction}
+                className={`px-4 py-2 rounded-lg text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 shadow-sm transition cursor-pointer ${
+                  confirmAction.type === 'delete'
+                    ? 'bg-red-600 hover:bg-red-700'
+                    : confirmAction.type === 'clear'
+                    ? 'bg-emerald-600 hover:bg-emerald-700'
+                    : 'bg-amber-600 hover:bg-amber-700'
+                }`}
+              >
+                {isProcessingAction && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                <span>
+                  {confirmAction.type === 'delete'
+                    ? 'Yes, Delete Record'
+                    : confirmAction.type === 'clear'
+                    ? 'Yes, Mark Cleared'
+                    : 'Yes, Reopen Hold'}
+                </span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
