@@ -1100,18 +1100,25 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
     }
   };
 
+  // -------------------- FORCE-CLEAR LOGOUT --------------------
   const handleLogout = async () => {
     try {
-      await supabase.auth.signOut();
-      if (onLogout) {
-        await onLogout();
-      } else {
-        window.location.hash = '';
-        window.location.reload();
-      }
+      await supabase.auth.signOut({ scope: 'local' });
     } catch (err) {
       console.error('Logout error:', err);
-      showNotice('error', 'Failed to sign out. Please try again.');
+    } finally {
+      // Force-clear any leftover Supabase auth tokens from localStorage
+      Object.keys(localStorage).forEach((key) => {
+        if (key.startsWith('sb-') && key.endsWith('-auth-token')) {
+          localStorage.removeItem(key);
+        }
+      });
+
+      if (onLogout) {
+        await onLogout();
+      }
+      window.location.hash = '';
+      window.location.reload();
     }
   };
 

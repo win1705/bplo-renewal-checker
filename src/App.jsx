@@ -10,7 +10,8 @@ import {
   ArrowLeft,
   ShieldCheck,
   XCircle,
-  Loader2
+  Loader2,
+  Lock
 } from 'lucide-react';
 import { supabase } from './supabaseClient';
 import AdminPortal from './AdminPortal';
@@ -56,10 +57,124 @@ const isNegativeMatch = (businessName, negItem) => {
   return false;
 };
 
+// ==================== ADMIN LOGIN COMPONENT ====================
+
+function AdminLogin({ onLoginSuccess, onBack }) {
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [errorMsg, setErrorMsg] = useState('');
+  const [isLoading, setIsLoading] = useState(false);
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    setErrorMsg('');
+    setIsLoading(true);
+
+    try {
+      const { data, error } = await supabase.auth.signInWithPassword({
+        email: email.trim(),
+        password
+      });
+
+      if (error) throw error;
+      if (!data?.session) {
+        throw new Error('Failed to create admin session. Please try again.');
+      }
+
+      onLoginSuccess(data.session);
+    } catch (err) {
+      console.error('Admin login error:', err);
+      setErrorMsg(err.message || 'Invalid email or password.');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  return (
+    <div className="min-h-[100dvh] bg-slate-100 flex flex-col items-center justify-center p-4">
+      <div className="w-full max-w-md bg-white rounded-2xl shadow-xl border border-slate-200 overflow-hidden">
+        <div className="bg-blue-950 text-white px-6 py-6 border-b-4 border-amber-500 text-center">
+          <div className="w-12 h-12 rounded-xl bg-blue-900 border border-blue-700 flex items-center justify-center mx-auto mb-3">
+            <Lock className="w-6 h-6 text-amber-400" />
+          </div>
+          <p className="text-[11px] font-semibold uppercase tracking-widest text-amber-400">
+            BPLO Angat • Staff Portal
+          </p>
+          <h1 className="text-xl font-bold mt-1">Admin Sign In</h1>
+          <p className="text-xs text-blue-200 mt-1">
+            Authorized personnel only. Please sign in to continue.
+          </p>
+        </div>
+
+        <form onSubmit={handleSubmit} className="p-6 space-y-4">
+          {errorMsg && (
+            <div className="flex items-start gap-2 rounded-xl bg-rose-50 border border-rose-200 px-3.5 py-2.5 text-xs text-rose-800">
+              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
+              <span>{errorMsg}</span>
+            </div>
+          )}
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              Email Address
+            </label>
+            <input
+              type="email"
+              required
+              autoComplete="email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="admin@bploangat.gov.ph"
+              className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-slate-300 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-900/20 focus:border-blue-900 transition"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              Password
+            </label>
+            <input
+              type="password"
+              required
+              autoComplete="current-password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder="Enter your password"
+              className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-slate-300 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-900/20 focus:border-blue-900 transition"
+            />
+          </div>
+
+          <button
+            type="submit"
+            disabled={isLoading}
+            className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-blue-900 hover:bg-blue-800 text-sm font-semibold text-white transition disabled:opacity-60 cursor-pointer"
+          >
+            {isLoading && <Loader2 className="w-4 h-4 animate-spin" />}
+            {isLoading ? 'Signing in...' : 'Sign In to Admin Portal'}
+          </button>
+
+          <button
+            type="button"
+            onClick={onBack}
+            className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-600 transition cursor-pointer"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            Back to Public Verification Portal
+          </button>
+        </form>
+      </div>
+    </div>
+  );
+}
+
+// ==================== MAIN APP ====================
+
 export default function App() {
   const [isAdminRoute, setIsAdminRoute] = useState(
     () => window.location.hash === '#admin'
   );
+  const [session, setSession] = useState(null);
+  const [authReady, setAuthReady] = useState(false);
 
   const [businessNameInput, setBusinessNameInput] = useState('');
   const [plateNoInput, setPlateNoInput] = useState('');
@@ -70,6 +185,32 @@ export default function App() {
 
   const resultRef = useRef(null);
 
+  // Supabase Auth Session Listener
+  useEffect(() => {
+    let mounted = true;
+
+    supabase.auth.getSession().then(({ data: { session: currentSession } }) => {
+      if (mounted) {
+        setSession(currentSession);
+        setAuthReady(true);
+      }
+    });
+
+    const {
+      data: { subscription }
+    } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+      if (mounted) {
+        setSession(nextSession);
+      }
+    });
+
+    return () => {
+      mounted = false;
+      subscription.unsubscribe();
+    };
+  }, []);
+
+  // Listen to URL hash (#admin)
   useEffect(() => {
     const handleHashChange = () => {
       setIsAdminRoute(window.location.hash === '#admin');
@@ -78,17 +219,59 @@ export default function App() {
     return () => window.removeEventListener('hashchange', handleHashChange);
   }, []);
 
+  const handleExitAdmin = () => {
+    window.location.hash = '';
+    setIsAdminRoute(false);
+  };
+
+  const handleLogout = async () => {
+    try {
+      await supabase.auth.signOut({ scope: 'local' });
+    } catch (err) {
+      console.error('Logout error:', err);
+    } finally {
+      Object.keys(localStorage).forEach((key) => {
+        if (key.startsWith('sb-') && key.endsWith('-auth-token')) {
+          localStorage.removeItem(key);
+        }
+      });
+      setSession(null);
+      window.location.hash = '';
+      setIsAdminRoute(false);
+    }
+  };
+
+  // ==================== AUTH-GUARDED ADMIN ROUTE ====================
   if (isAdminRoute) {
+    if (!authReady) {
+      return (
+        <div className="min-h-[100dvh] bg-slate-100 flex items-center justify-center">
+          <Loader2 className="w-7 h-7 animate-spin text-blue-900" />
+        </div>
+      );
+    }
+
+    if (!session) {
+      return (
+        <AdminLogin
+          onLoginSuccess={(newSession) => setSession(newSession)}
+          onBack={handleExitAdmin}
+        />
+      );
+    }
+
     return (
       <AdminPortal
-        onExitAdmin={() => {
-          window.location.hash = '';
-          setIsAdminRoute(false);
-        }}
+        session={session}
+        userEmail={session?.user?.email}
+        onBack={handleExitAdmin}
+        onExitAdmin={handleExitAdmin}
+        onLogout={handleLogout}
       />
     );
   }
 
+  // ==================== PUBLIC SEARCH ====================
   const handleSearch = async (e) => {
     e.preventDefault();
     setSearchError('');
