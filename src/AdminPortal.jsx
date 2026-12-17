@@ -28,6 +28,7 @@ import {
 import { supabase } from './supabaseClient';
 
 const DEPARTMENTS = ['MENRO', 'MHO', 'OME', 'BFP'];
+const DEFAULT_PERMIT_STATUSES = ['RENEWED', 'NEW', 'PENDING', 'RETIRED'];
 const PAGE_SIZE = 25;
 const FETCH_BATCH_SIZE = 1000;
 const UPSERT_BATCH_SIZE = 400;
@@ -50,6 +51,77 @@ const EMPTY_NEGATIVE_FORM = {
   barangay: '',
   remarks: '',
 };
+
+// -------------------- Reusable Custom White Dropdown --------------------
+
+function CustomSelect({
+  value,
+  onChange,
+  options,
+  placeholder = 'Select option',
+  className = '',
+  buttonClassName = '',
+}) {
+  const [open, setOpen] = useState(false);
+  const containerRef = useRef(null);
+
+  useEffect(() => {
+    const handleClickOutside = (e) => {
+      if (containerRef.current && !containerRef.current.contains(e.target)) {
+        setOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
+
+  const selectedOption = options.find((opt) => opt.value === value);
+
+  return (
+    <div ref={containerRef} className={`relative ${className}`}>
+      <button
+        type="button"
+        onClick={() => setOpen((prev) => !prev)}
+        className={`w-full px-3 py-2.5 text-sm rounded-xl border border-slate-300 bg-white text-slate-900 flex items-center justify-between gap-2 text-left transition focus:outline-none focus:ring-2 focus:ring-blue-900/20 focus:border-blue-900 cursor-pointer ${buttonClassName}`}
+      >
+        <span className={`truncate ${selectedOption ? 'text-slate-900' : 'text-slate-400'}`}>
+          {selectedOption ? selectedOption.label : placeholder}
+        </span>
+        <ChevronDown
+          className={`w-4 h-4 text-slate-400 shrink-0 transition-transform ${
+            open ? 'rotate-180' : ''
+          }`}
+        />
+      </button>
+
+      {open && (
+        <div className="absolute z-40 left-0 right-0 mt-1.5 bg-white border border-slate-200 rounded-xl shadow-lg max-h-60 overflow-y-auto divide-y divide-slate-100">
+          {options.map((opt) => {
+            const isSelected = opt.value === value;
+            return (
+              <button
+                key={opt.value}
+                type="button"
+                onClick={() => {
+                  onChange(opt.value);
+                  setOpen(false);
+                }}
+                className={`w-full px-3.5 py-2.5 text-left text-sm flex items-center justify-between gap-2 transition cursor-pointer ${
+                  isSelected
+                    ? 'bg-blue-50 text-blue-900 font-semibold'
+                    : 'text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                <span className="truncate">{opt.label}</span>
+                {isSelected && <Check className="w-4 h-4 text-blue-900 shrink-0" />}
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
 
 // -------------------- Normalization & Parsing Helpers --------------------
 
@@ -146,7 +218,7 @@ function getFriendlyError(err, context = 'record') {
     return 'A business with the same Business Name and Plate No. already exists in the Masterlist.';
   }
   if (err.code === '42501') {
-    return 'Permission denied (RLS policy). Please check GRANT and RLS policies for the authenticated role in Supabase.';
+    return 'Permission denied (RLS policy). Please run the GRANT and RLS policy SQL for the authenticated role in Supabase.';
   }
   if (err.code === '22P02') {
     return 'Invalid input format (e.g., Date Issued). Please provide a valid date or leave it blank.';
@@ -197,7 +269,7 @@ function matchBusinessNameToNegative(businessName, negName) {
 // -------------------- Main Component --------------------
 
 export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
-  const [activeTab, setActiveTab] = useState('masterlist'); // 'masterlist' | 'negative'
+  const [activeTab, setActiveTab] = useState('masterlist');
   const [isLoadingData, setIsLoadingData] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
 
@@ -206,7 +278,7 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
   const [negativeList, setNegativeList] = useState([]);
 
   // Toast / Alert feedback
-  const [notice, setNotice] = useState(null); // { type: 'success' | 'error' | 'warning', text }
+  const [notice, setNotice] = useState(null);
 
   // Masterlist Directory controls
   const [showImporter, setShowImporter] = useState(false);
@@ -219,8 +291,10 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
 
   // Add / Edit Business Modal
   const [businessModalOpen, setBusinessModalOpen] = useState(false);
-  const [editingBusiness, setEditingBusiness] = useState(null); // null = add mode
+  const [editingBusiness, setEditingBusiness] = useState(null);
   const [businessForm, setBusinessForm] = useState(EMPTY_BUSINESS_FORM);
+  const [isCustomStatus, setIsCustomStatus] = useState(false);
+  const [customStatusText, setCustomStatusText] = useState('');
   const [businessFormError, setBusinessFormError] = useState('');
   const [isSavingBusiness, setIsSavingBusiness] = useState(false);
   const [showBarangayDropdown, setShowBarangayDropdown] = useState(false);
@@ -247,7 +321,6 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
     setNotice({ type, text });
   }, []);
 
-  // Auto-dismiss success/warning notices
   useEffect(() => {
     if (!notice || notice.type === 'error') return;
     const timer = setTimeout(() => setNotice(null), 5000);
@@ -346,7 +419,7 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
   }, [businesses]);
 
   const statusOptions = useMemo(() => {
-    const set = new Set();
+    const set = new Set(DEFAULT_PERMIT_STATUSES);
     businesses.forEach((b) => {
       if (b.status && String(b.status).trim()) {
         set.add(String(b.status).trim().toUpperCase());
@@ -400,7 +473,6 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
     return filteredBusinesses.slice(start, start + PAGE_SIZE);
   }, [filteredBusinesses, safePage]);
 
-  // Compute active holds only for the 25 visible Masterlist rows
   const holdsByBusinessKey = useMemo(() => {
     const map = new Map();
     if (activeNegativeList.length === 0) return map;
@@ -528,23 +600,30 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
   const openAddBusinessModal = () => {
     setEditingBusiness(null);
     setBusinessForm(EMPTY_BUSINESS_FORM);
+    setIsCustomStatus(false);
+    setCustomStatusText('');
     setBusinessFormError('');
     setShowBarangayDropdown(false);
     setBusinessModalOpen(true);
   };
 
   const openEditBusinessModal = (row) => {
+    const currentStatus = String(row.status || 'RENEWED').trim().toUpperCase();
+    const isStandard = DEFAULT_PERMIT_STATUSES.includes(currentStatus);
+
     setEditingBusiness(row);
     setBusinessForm({
       business_name: row.business_name || '',
       plate_no: row.plate_no || '',
       barangay: row.barangay || '',
-      status: row.status || 'RENEWED',
+      status: isStandard ? currentStatus : '__CUSTOM__',
       sticker_no: row.sticker_no || '',
       fsic_no: row.fsic_no || '',
       or_no: row.or_no || '',
       date_issued: formatDateValue(row.date_issued),
     });
+    setIsCustomStatus(!isStandard);
+    setCustomStatusText(isStandard ? '' : currentStatus);
     setBusinessFormError('');
     setShowBarangayDropdown(false);
     setBusinessModalOpen(true);
@@ -554,11 +633,20 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
     e.preventDefault();
     setBusinessFormError('');
 
+    const finalStatus = isCustomStatus
+      ? customStatusText.trim().toUpperCase()
+      : businessForm.status.trim().toUpperCase();
+
+    if (isCustomStatus && !finalStatus) {
+      setBusinessFormError('Please enter a custom Permit Status.');
+      return;
+    }
+
     const payload = {
       business_name: businessForm.business_name.trim(),
       plate_no: businessForm.plate_no.trim(),
       barangay: businessForm.barangay.trim(),
-      status: businessForm.status.trim() || 'RENEWED',
+      status: finalStatus || 'RENEWED',
       sticker_no: businessForm.sticker_no.trim(),
       fsic_no: businessForm.fsic_no.trim(),
       or_no: businessForm.or_no.trim(),
@@ -625,6 +713,8 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
       setBusinessModalOpen(false);
       setEditingBusiness(null);
       setBusinessForm(EMPTY_BUSINESS_FORM);
+      setIsCustomStatus(false);
+      setCustomStatusText('');
     } catch (err) {
       console.error('Save business error:', err);
       setBusinessFormError(getFriendlyError(err, 'business record'));
@@ -1031,11 +1121,16 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
     return barangayOptions.filter((brgy) => brgy.toLowerCase().includes(q));
   }, [barangayOptions, businessForm.barangay]);
 
+  const permitStatusSelectOptions = [
+    ...DEFAULT_PERMIT_STATUSES.map((s) => ({ value: s, label: s })),
+    { value: '__CUSTOM__', label: 'OTHER (Custom Status)' },
+  ];
+
   // -------------------- Render --------------------
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 pb-14">
-      {/* Floating Toast Notification (Visible anywhere on scroll) */}
+      {/* Floating Toast Notification */}
       {notice && (
         <div
           className={`fixed top-5 right-5 z-50 max-w-md w-[calc(100%-2.5rem)] flex items-start justify-between gap-3 rounded-xl px-4 py-3.5 text-sm font-medium shadow-xl border transition-all ${
@@ -1320,7 +1415,7 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
                   </div>
                 </div>
 
-                {/* Search & Filters */}
+                {/* Search & Custom White Dropdown Filters */}
                 <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
                   <div className="relative md:col-span-6">
                     <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -1344,33 +1439,27 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
                   </div>
 
                   <div className="md:col-span-3">
-                    <select
+                    <CustomSelect
                       value={barangayFilter}
-                      onChange={(e) => setBarangayFilter(e.target.value)}
-                      className="w-full px-3 py-2.5 text-sm rounded-xl border border-slate-300 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-900/20 focus:border-blue-900"
-                    >
-                      <option value="ALL">All Barangays</option>
-                      {barangayOptions.map((brgy) => (
-                        <option key={brgy} value={brgy}>
-                          {brgy}
-                        </option>
-                      ))}
-                    </select>
+                      onChange={setBarangayFilter}
+                      options={[
+                        { value: 'ALL', label: 'All Barangays' },
+                        ...barangayOptions.map((brgy) => ({ value: brgy, label: brgy })),
+                      ]}
+                      buttonClassName="bg-slate-50 hover:bg-white"
+                    />
                   </div>
 
                   <div className="md:col-span-3">
-                    <select
+                    <CustomSelect
                       value={statusFilter}
-                      onChange={(e) => setStatusFilter(e.target.value)}
-                      className="w-full px-3 py-2.5 text-sm rounded-xl border border-slate-300 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-900/20 focus:border-blue-900"
-                    >
-                      <option value="ALL">All Statuses</option>
-                      {statusOptions.map((st) => (
-                        <option key={st} value={st}>
-                          {st}
-                        </option>
-                      ))}
-                    </select>
+                      onChange={setStatusFilter}
+                      options={[
+                        { value: 'ALL', label: 'All Statuses' },
+                        ...statusOptions.map((st) => ({ value: st, label: st })),
+                      ]}
+                      buttonClassName="bg-slate-50 hover:bg-white"
+                    />
                   </div>
                 </div>
               </div>
@@ -1591,19 +1680,14 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
                     <label className="block text-xs font-semibold text-slate-700 mb-1">
                       Department *
                     </label>
-                    <select
+                    <CustomSelect
                       value={negativeForm.department}
-                      onChange={(e) =>
-                        setNegativeForm((prev) => ({ ...prev, department: e.target.value }))
+                      onChange={(val) =>
+                        setNegativeForm((prev) => ({ ...prev, department: val }))
                       }
-                      className="w-full px-3 py-2.5 text-sm rounded-xl border border-slate-300 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-900/20 focus:border-blue-900"
-                    >
-                      {DEPARTMENTS.map((dept) => (
-                        <option key={dept} value={dept}>
-                          {dept}
-                        </option>
-                      ))}
-                    </select>
+                      options={DEPARTMENTS.map((dept) => ({ value: dept, label: dept }))}
+                      buttonClassName="bg-slate-50 hover:bg-white"
+                    />
                   </div>
 
                   <div className="md:col-span-5 relative">
@@ -1766,29 +1850,27 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
                   />
                 </div>
                 <div className="md:col-span-3">
-                  <select
+                  <CustomSelect
                     value={negDeptFilter}
-                    onChange={(e) => setNegDeptFilter(e.target.value)}
-                    className="w-full px-3 py-2.5 text-sm rounded-xl border border-slate-300 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-900/20 focus:border-blue-900"
-                  >
-                    <option value="ALL">All Departments</option>
-                    {DEPARTMENTS.map((dept) => (
-                      <option key={dept} value={dept}>
-                        {dept}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={setNegDeptFilter}
+                    options={[
+                      { value: 'ALL', label: 'All Departments' },
+                      ...DEPARTMENTS.map((dept) => ({ value: dept, label: dept })),
+                    ]}
+                    buttonClassName="bg-slate-50 hover:bg-white"
+                  />
                 </div>
                 <div className="md:col-span-3">
-                  <select
+                  <CustomSelect
                     value={negStatusFilter}
-                    onChange={(e) => setNegStatusFilter(e.target.value)}
-                    className="w-full px-3 py-2.5 text-sm rounded-xl border border-slate-300 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-900/20 focus:border-blue-900"
-                  >
-                    <option value="ACTIVE">Active Holds Only</option>
-                    <option value="RESOLVED">Cleared / Resolved Only</option>
-                    <option value="ALL">All Records</option>
-                  </select>
+                    onChange={setNegStatusFilter}
+                    options={[
+                      { value: 'ACTIVE', label: 'Active Holds Only' },
+                      { value: 'RESOLVED', label: 'Cleared / Resolved Only' },
+                      { value: 'ALL', label: 'All Records' },
+                    ]}
+                    buttonClassName="bg-slate-50 hover:bg-white"
+                  />
                 </div>
               </div>
 
@@ -1986,7 +2068,7 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
                   </div>
 
                   {showBarangayDropdown && (
-                    <div className="absolute z-30 left-0 right-0 mt-1.5 bg-white border border-slate-200 rounded-xl shadow-lg max-h-52 overflow-y-auto divide-y divide-slate-100">
+                    <div className="absolute z-40 left-0 right-0 mt-1.5 bg-white border border-slate-200 rounded-xl shadow-lg max-h-52 overflow-y-auto divide-y divide-slate-100">
                       {filteredBarangayOptions.map((brgy) => {
                         const isSelected =
                           brgy.toUpperCase() === businessForm.barangay.trim().toUpperCase();
@@ -2020,22 +2102,35 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
                   )}
                 </div>
 
-                <div>
+                {/* Custom Permit Status Dropdown + Custom Input */}
+                <div className="space-y-2">
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
                     Permit Status
                   </label>
-                  <select
-                    value={businessForm.status}
-                    onChange={(e) =>
-                      setBusinessForm((prev) => ({ ...prev, status: e.target.value }))
-                    }
-                    className="w-full px-3 py-2.5 text-sm rounded-xl border border-slate-300 bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-900/20 focus:border-blue-900"
-                  >
-                    <option value="RENEWED">RENEWED</option>
-                    <option value="NEW">NEW</option>
-                    <option value="PENDING">PENDING</option>
-                    <option value="RETIRED">RETIRED</option>
-                  </select>
+                  <CustomSelect
+                    value={isCustomStatus ? '__CUSTOM__' : businessForm.status}
+                    onChange={(val) => {
+                      if (val === '__CUSTOM__') {
+                        setIsCustomStatus(true);
+                        setBusinessForm((prev) => ({ ...prev, status: '__CUSTOM__' }));
+                      } else {
+                        setIsCustomStatus(false);
+                        setCustomStatusText('');
+                        setBusinessForm((prev) => ({ ...prev, status: val }));
+                      }
+                    }}
+                    options={permitStatusSelectOptions}
+                  />
+                  {isCustomStatus && (
+                    <input
+                      type="text"
+                      required
+                      value={customStatusText}
+                      onChange={(e) => setCustomStatusText(e.target.value)}
+                      placeholder="Enter custom status (e.g. DELINQUENT, CLOSED)"
+                      className="w-full px-3 py-2 text-sm rounded-xl border border-blue-300 bg-blue-50/40 text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-900/20 focus:border-blue-900"
+                    />
+                  )}
                 </div>
 
                 <div>
