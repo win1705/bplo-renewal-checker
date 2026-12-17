@@ -1,1258 +1,1869 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import * as XLSX from 'xlsx';
 import {
-  Lock,
-  Mail,
-  KeyRound,
-  UploadCloud,
-  FileSpreadsheet,
+  Building2,
+  ShieldAlert,
+  Upload,
+  Search,
+  Plus,
+  Pencil,
+  Trash2,
+  X,
   CheckCircle2,
   AlertTriangle,
-  AlertCircle,
-  LogOut,
-  ShieldAlert,
-  ArrowLeft,
-  Eye,
-  EyeOff,
-  Database,
-  Search,
-  PlusCircle,
-  Trash2,
-  Loader2,
-  ListChecks,
   RotateCcw,
+  RefreshCw,
+  Download,
+  ChevronLeft,
+  ChevronRight,
+  FileSpreadsheet,
+  LogOut,
+  ArrowLeft,
+  Info,
+  Loader2,
   Check,
-  X,
-  Layers
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
 import { supabase } from './supabaseClient';
 
-// Kaparehong normalization logic ng App.jsx para 100% consistent ang matching
-const normalizeText = (str) =>
-  String(str || '')
-    .toLowerCase()
-    .replace(/\([^)]*\)/g, '')
-    .replace(/[^a-z0-9\s]/g, ' ')
+const DEPARTMENTS = ['MENRO', 'MHO', 'OME', 'BFP'];
+const PAGE_SIZE = 25;
+const FETCH_BATCH_SIZE = 1000;
+const UPSERT_BATCH_SIZE = 400;
+
+const EMPTY_BUSINESS_FORM = {
+  business_name: '',
+  plate_no: '',
+  barangay: '',
+  status: 'RENEWED',
+  sticker_no: '',
+  fsic_no: '',
+  or_no: '',
+  date_issued: '',
+};
+
+const EMPTY_NEGATIVE_FORM = {
+  department: 'MENRO',
+  business_name: '',
+  owner_name: '',
+  barangay: '',
+  remarks: '',
+};
+
+// -------------------- Normalization & Parsing Helpers --------------------
+
+function normalizeText(value) {
+  return String(value ?? '')
+    .toUpperCase()
+    .replace(/&/g, ' AND ')
+    .replace(/[^A-Z0-9\s]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
+}
 
-const getBlanketBrand = (name) => {
-  const norm = normalizeText(name);
-  if (norm.startsWith('all ')) {
-    const brand = norm.slice(4).trim();
-    if (brand.length >= 3) return brand;
+function stripParentheses(value) {
+  return normalizeText(String(value ?? '').replace(/\([^)]*\)/g, ' '));
+}
+
+function isBlanketEntry(name) {
+  return /^ALL\s+.+/i.test(String(name ?? '').trim());
+}
+
+function getBlanketKeyword(name) {
+  const cleaned = String(name ?? '')
+    .trim()
+    .replace(/^ALL\s+/i, '');
+  return stripParentheses(cleaned);
+}
+
+function isRecordResolved(record) {
+  if (!record) return false;
+  if (record.is_resolved === true) return true;
+  const st = String(record.status || '').toUpperCase();
+  return st === 'RESOLVED' || st === 'CLEARED';
+}
+
+function normalizeHeaderKey(key) {
+  return String(key ?? '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '');
+}
+
+function pickField(normalizedRow, aliases) {
+  for (const alias of aliases) {
+    const val = normalizedRow[alias];
+    if (val !== undefined && val !== null && String(val).trim() !== '') {
+      return String(val).trim();
+    }
   }
   return '';
-};
+}
 
-const matchesBlanketBrand = (bizNormName, brand) => {
-  if (!bizNormName || !brand) return false;
-  const words = bizNormName.split(' ');
-  return words.includes(brand) || bizNormName.startsWith(brand);
-};
+function formatDateValue(value) {
+  if (value === undefined || value === null || value === '') return '';
 
-export default function AdminPortal({ onExitAdmin }) {
-  const [session, setSession] = useState(null);
-  const [authLoading, setAuthLoading] = useState(true);
+  if (typeof value === 'number' && XLSX?.SSF?.parse_date_code) {
+    const parsed = XLSX.SSF.parse_date_code(value);
+    if (parsed && parsed.y && parsed.m && parsed.d) {
+      const mm = String(parsed.m).padStart(2, '0');
+      const dd = String(parsed.d).padStart(2, '0');
+      return `${parsed.y}-${mm}-${dd}`;
+    }
+  }
 
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [showPassword, setShowPassword] = useState(false);
-  const [loginError, setLoginError] = useState('');
-  const [isLoggingIn, setIsLoggingIn] = useState(false);
+  if (value instanceof Date && !Number.isNaN(value.getTime())) {
+    const yyyy = value.getFullYear();
+    const mm = String(value.getMonth() + 1).padStart(2, '0');
+    const dd = String(value.getDate()).padStart(2, '0');
+    return `${yyyy}-${mm}-${dd}`;
+  }
 
+  const str = String(value).trim();
+  const isoMatch = str.match(/^(\d{4}-\d{2}-\d{2})/);
+  if (isoMatch) return isoMatch[1];
+
+  const slashMatch = str.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/);
+  if (slashMatch) {
+    const [, m, d, y] = slashMatch;
+    return `${y}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`;
+  }
+
+  const dObj = new Date(str);
+  if (!Number.isNaN(dObj.getTime())) {
+    const yyyy = dObj.getFullYear();
+    const mm = String(dObj.getMonth() + 1).padStart(2, '0');
+    const dd = String(dObj.getDate()).padStart(2, '0');
+    return `${yyyy}-${mm}-${dd}`;
+  }
+
+  return '';
+}
+
+function getFriendlyError(err, context = 'record') {
+  if (!err) return `Failed to process ${context}.`;
+  if (err.code === '23505') {
+    return 'May kaparehong Business Name at Plate No. na sa Masterlist.';
+  }
+  if (err.code === '42501') {
+    return 'Permission denied (RLS policy). I-check ang GRANT at RLS policies para sa authenticated role sa Supabase.';
+  }
+  if (err.code === '22P02') {
+    return 'Invalid format (hal. Date Issued). Siguraduhing valid ang date o iwanang blangko.';
+  }
+  return err.message || `Unexpected error while processing ${context}.`;
+}
+
+function sortBusinesses(list) {
+  return [...list].sort((a, b) => {
+    const nameDiff = String(a.business_name || '').localeCompare(
+      String(b.business_name || ''),
+      undefined,
+      { sensitivity: 'base' }
+    );
+    if (nameDiff !== 0) return nameDiff;
+    return String(a.plate_no || '').localeCompare(String(b.plate_no || ''), undefined, {
+      numeric: true,
+      sensitivity: 'base',
+    });
+  });
+}
+
+function getBusinessKey(row) {
+  return row.id !== undefined && row.id !== null
+    ? `id:${row.id}`
+    : `np:${row.business_name}__${row.plate_no}`;
+}
+
+function matchBusinessNameToNegative(businessName, negName) {
+  const bStrict = normalizeText(businessName);
+  const bLoose = stripParentheses(businessName);
+  if (!bStrict || !negName) return false;
+
+  if (isBlanketEntry(negName)) {
+    const kw = getBlanketKeyword(negName);
+    return kw.length >= 2 && bStrict.includes(kw);
+  }
+
+  const nStrict = normalizeText(negName);
+  const nLoose = stripParentheses(negName);
+  if (!nStrict) return false;
+
+  if (bStrict === nStrict) return true;
+  if (bLoose && nLoose && bLoose === nLoose) return true;
+  return false;
+}
+
+// -------------------- Main Component --------------------
+
+export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
   const [activeTab, setActiveTab] = useState('masterlist'); // 'masterlist' | 'negative'
-  const [totalBusinessesCount, setTotalBusinessesCount] = useState(0);
-  const [masterlist, setMasterlist] = useState([]);
-  const [isLoadingMasterlist, setIsLoadingMasterlist] = useState(false);
+  const [isLoadingData, setIsLoadingData] = useState(true);
+  const [isRefreshing, setIsRefreshing] = useState(false);
 
-  // Masterlist Importer State
-  const [selectedFile, setSelectedFile] = useState(null);
-  const [parsedRecords, setParsedRecords] = useState([]);
-  const [parseError, setParseError] = useState('');
-  const [isSyncing, setIsSyncing] = useState(false);
-  const [syncMessage, setSyncMessage] = useState('');
-  const [isDragging, setIsDragging] = useState(false);
+  // Core data from Supabase
+  const [businesses, setBusinesses] = useState([]);
+  const [negativeList, setNegativeList] = useState([]);
 
-  // Negative List Encoder & Filter State
-  const [department, setDepartment] = useState('MENRO');
-  const [negBusinessName, setNegBusinessName] = useState('');
-  const [negOwnerName, setNegOwnerName] = useState('');
-  const [negBarangay, setNegBarangay] = useState('');
-  const [negRemarks, setNegRemarks] = useState('');
-  const [negStatus, setNegStatus] = useState('Pending');
-  const [isSavingNeg, setIsSavingNeg] = useState(false);
-  const [negFeedback, setNegFeedback] = useState('');
-  const [negativeRecords, setNegativeRecords] = useState([]);
-  const [filterOffice, setFilterOffice] = useState('ALL');
-  const [searchNegQuery, setSearchNegQuery] = useState('');
+  // Toast / Alert feedback
+  const [notice, setNotice] = useState(null); // { type: 'success' | 'error' | 'warning', text }
 
-  // Autocomplete State
+  // Masterlist Directory controls
+  const [showImporter, setShowImporter] = useState(false);
+  const [isUploadingMaster, setIsUploadingMaster] = useState(false);
+  const [masterImportReport, setMasterImportReport] = useState(null);
+  const [masterSearch, setMasterSearch] = useState('');
+  const [barangayFilter, setBarangayFilter] = useState('ALL');
+  const [statusFilter, setStatusFilter] = useState('ALL');
+  const [currentPage, setCurrentPage] = useState(1);
+
+  // Add / Edit Business Modal
+  const [businessModalOpen, setBusinessModalOpen] = useState(false);
+  const [editingBusiness, setEditingBusiness] = useState(null); // null = add mode
+  const [businessForm, setBusinessForm] = useState(EMPTY_BUSINESS_FORM);
+  const [businessFormError, setBusinessFormError] = useState('');
+  const [isSavingBusiness, setIsSavingBusiness] = useState(false);
+
+  // Negative List controls
+  const [negativeForm, setNegativeForm] = useState(EMPTY_NEGATIVE_FORM);
   const [showSuggestions, setShowSuggestions] = useState(false);
-  const suggestionsWrapperRef = useRef(null);
+  const [isSavingNegative, setIsSavingNegative] = useState(false);
+  const [isUploadingNegative, setIsUploadingNegative] = useState(false);
+  const [negSearch, setNegSearch] = useState('');
+  const [negDeptFilter, setNegDeptFilter] = useState('ALL');
+  const [negStatusFilter, setNegStatusFilter] = useState('ACTIVE');
 
-  // Confirmation Modal State para sa Clear / Reopen / Delete
-  const [confirmAction, setConfirmAction] = useState(null); // { type: 'clear' | 'reopen' | 'delete', item }
-  const [isProcessingAction, setIsProcessingAction] = useState(false);
+  // Confirmation Modal for destructive/sensitive actions
+  const [confirmModal, setConfirmModal] = useState(null);
+  const [isConfirmLoading, setIsConfirmLoading] = useState(false);
 
-  useEffect(() => {
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      setSession(session);
-      setAuthLoading(false);
-      if (session) {
-        fetchNegativeList();
-        fetchMasterlist();
-      }
-    });
+  const masterFileRef = useRef(null);
+  const negFileRef = useRef(null);
 
-    const {
-      data: { subscription }
-    } = supabase.auth.onAuthStateChange((_event, session) => {
-      setSession(session);
-      if (session) {
-        fetchNegativeList();
-        fetchMasterlist();
-      }
-    });
+  const adminLabel = userEmail || session?.user?.email || 'BPLO Admin';
 
-    return () => subscription.unsubscribe();
+  const showNotice = useCallback((type, text) => {
+    setNotice({ type, text });
   }, []);
 
-  // Isara ang autocomplete dropdown kapag nag-click sa labas
+  // Auto-dismiss success notices
   useEffect(() => {
-    const handleClickOutside = (e) => {
+    if (!notice || notice.type === 'error') return;
+    const timer = setTimeout(() => setNotice(null), 5000);
+    return () => clearTimeout(timer);
+  }, [notice]);
+
+  // -------------------- Data Fetching (Paginated) --------------------
+
+  const fetchAllBusinesses = useCallback(async () => {
+    let allRows = [];
+    let from = 0;
+
+    while (true) {
+      const to = from + FETCH_BATCH_SIZE - 1;
+      const { data, error } = await supabase
+        .from('businesses')
+        .select('*')
+        .order('business_name', { ascending: true })
+        .order('plate_no', { ascending: true })
+        .range(from, to);
+
+      if (error) throw error;
+      if (!data || data.length === 0) break;
+
+      allRows = allRows.concat(data);
+      if (data.length < FETCH_BATCH_SIZE) break;
+      from += FETCH_BATCH_SIZE;
+    }
+
+    return allRows;
+  }, []);
+
+  const fetchAllNegativeList = useCallback(async () => {
+    let allRows = [];
+    let from = 0;
+
+    while (true) {
+      const to = from + FETCH_BATCH_SIZE - 1;
+      const { data, error } = await supabase
+        .from('negative_list')
+        .select('*')
+        .order('id', { ascending: false })
+        .range(from, to);
+
+      if (error) throw error;
+      if (!data || data.length === 0) break;
+
+      allRows = allRows.concat(data);
+      if (data.length < FETCH_BATCH_SIZE) break;
+      from += FETCH_BATCH_SIZE;
+    }
+
+    return allRows;
+  }, []);
+
+  const loadAllData = useCallback(
+    async ({ silent = false } = {}) => {
+      if (silent) {
+        setIsRefreshing(true);
+      } else {
+        setIsLoadingData(true);
+      }
+
+      try {
+        const [bizRows, negRows] = await Promise.all([
+          fetchAllBusinesses(),
+          fetchAllNegativeList(),
+        ]);
+        setBusinesses(sortBusinesses(bizRows));
+        setNegativeList(negRows);
+      } catch (err) {
+        console.error('AdminPortal load error:', err);
+        showNotice('error', getFriendlyError(err, 'database records'));
+      } finally {
+        setIsLoadingData(false);
+        setIsRefreshing(false);
+      }
+    },
+    [fetchAllBusinesses, fetchAllNegativeList, showNotice]
+  );
+
+  useEffect(() => {
+    loadAllData();
+  }, [loadAllData]);
+
+  // -------------------- Derived Stats & Filtering --------------------
+
+  const barangayOptions = useMemo(() => {
+    const set = new Set();
+    businesses.forEach((b) => {
+      if (b.barangay && String(b.barangay).trim()) {
+        set.add(String(b.barangay).trim().toUpperCase());
+      }
+    });
+    return Array.from(set).sort();
+  }, [businesses]);
+
+  const statusOptions = useMemo(() => {
+    const set = new Set();
+    businesses.forEach((b) => {
+      if (b.status && String(b.status).trim()) {
+        set.add(String(b.status).trim().toUpperCase());
+      }
+    });
+    return Array.from(set).sort();
+  }, [businesses]);
+
+  const activeNegativeList = useMemo(
+    () => negativeList.filter((r) => !isRecordResolved(r)),
+    [negativeList]
+  );
+
+  const filteredBusinesses = useMemo(() => {
+    const q = masterSearch.trim().toLowerCase();
+    return businesses.filter((b) => {
       if (
-        suggestionsWrapperRef.current &&
-        !suggestionsWrapperRef.current.contains(e.target)
+        barangayFilter !== 'ALL' &&
+        String(b.barangay || '').trim().toUpperCase() !== barangayFilter
       ) {
-        setShowSuggestions(false);
+        return false;
       }
+      if (
+        statusFilter !== 'ALL' &&
+        String(b.status || '').trim().toUpperCase() !== statusFilter
+      ) {
+        return false;
+      }
+      if (!q) return true;
+
+      return (
+        String(b.business_name || '').toLowerCase().includes(q) ||
+        String(b.plate_no || '').toLowerCase().includes(q) ||
+        String(b.sticker_no || '').toLowerCase().includes(q) ||
+        String(b.fsic_no || '').toLowerCase().includes(q) ||
+        String(b.or_no || '').toLowerCase().includes(q) ||
+        String(b.barangay || '').toLowerCase().includes(q)
+      );
+    });
+  }, [businesses, masterSearch, barangayFilter, statusFilter]);
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [masterSearch, barangayFilter, statusFilter]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredBusinesses.length / PAGE_SIZE));
+  const safePage = Math.min(currentPage, totalPages);
+
+  const paginatedBusinesses = useMemo(() => {
+    const start = (safePage - 1) * PAGE_SIZE;
+    return filteredBusinesses.slice(start, start + PAGE_SIZE);
+  }, [filteredBusinesses, safePage]);
+
+  // Compute active holds only for the 25 visible Masterlist rows
+  const holdsByBusinessKey = useMemo(() => {
+    const map = new Map();
+    if (activeNegativeList.length === 0) return map;
+
+    paginatedBusinesses.forEach((biz) => {
+      const matchedDepts = new Set();
+      activeNegativeList.forEach((neg) => {
+        if (matchBusinessNameToNegative(biz.business_name, neg.business_name)) {
+          matchedDepts.add(String(neg.department || 'HOLD').toUpperCase());
+        }
+      });
+      if (matchedDepts.size > 0) {
+        map.set(getBusinessKey(biz), Array.from(matchedDepts));
+      }
+    });
+    return map;
+  }, [paginatedBusinesses, activeNegativeList]);
+
+  // -------------------- Negative List Cross-Check & Suggestions --------------------
+
+  const autocompleteSuggestions = useMemo(() => {
+    const raw = negativeForm.business_name.trim();
+    if (!raw || raw.length < 2 || isBlanketEntry(raw)) return [];
+    const normQuery = normalizeText(raw);
+    if (!normQuery) return [];
+
+    return businesses
+      .filter((b) => {
+        const bNorm = normalizeText(b.business_name);
+        const bPlate = normalizeText(b.plate_no);
+        return bNorm.includes(normQuery) || bPlate.includes(normQuery);
+      })
+      .slice(0, 8);
+  }, [negativeForm.business_name, businesses]);
+
+  const crossCheckInfo = useMemo(() => {
+    const raw = negativeForm.business_name.trim();
+    if (!raw) return null;
+
+    const normInput = normalizeText(raw);
+    const looseInput = stripParentheses(raw);
+    const isBlanket = isBlanketEntry(raw);
+
+    let matchedRecords = [];
+    if (isBlanket) {
+      const kw = getBlanketKeyword(raw);
+      if (kw.length >= 2) {
+        matchedRecords = businesses.filter((b) =>
+          normalizeText(b.business_name).includes(kw)
+        );
+      }
+    } else if (normInput) {
+      const exact = businesses.filter(
+        (b) =>
+          normalizeText(b.business_name) === normInput ||
+          (looseInput && stripParentheses(b.business_name) === looseInput)
+      );
+      if (exact.length > 0) {
+        matchedRecords = exact;
+      } else {
+        matchedRecords = businesses.filter((b) =>
+          normalizeText(b.business_name).includes(normInput)
+        );
+      }
+    }
+
+    const activeDuplicates = activeNegativeList.filter((neg) => {
+      const negNorm = normalizeText(neg.business_name);
+      return negNorm && negNorm === normInput;
+    });
+
+    const sameDeptDuplicate = activeDuplicates.find(
+      (d) =>
+        String(d.department || '').toUpperCase() ===
+        String(negativeForm.department || '').toUpperCase()
+    );
+
+    const otherDeptDuplicates = Array.from(
+      new Set(
+        activeDuplicates
+          .filter(
+            (d) =>
+              String(d.department || '').toUpperCase() !==
+              String(negativeForm.department || '').toUpperCase()
+          )
+          .map((d) => String(d.department || '').toUpperCase())
+      )
+    );
+
+    return {
+      isBlanket,
+      matchCount: matchedRecords.length,
+      exactMatch: !isBlanket && matchedRecords.length > 0,
+      sampleMatches: matchedRecords.slice(0, 3),
+      sameDeptDuplicate,
+      otherDeptDuplicates,
     };
-    document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, []);
+  }, [negativeForm.business_name, negativeForm.department, businesses, activeNegativeList]);
 
-  // Paginated fetch para makuha lahat ng records (>1,000 rows default limit ng Supabase)
-  const fetchMasterlist = async () => {
-    setIsLoadingMasterlist(true);
+  const filteredNegativeList = useMemo(() => {
+    const q = negSearch.trim().toLowerCase();
+    return negativeList.filter((r) => {
+      const resolved = isRecordResolved(r);
+      if (negStatusFilter === 'ACTIVE' && resolved) return false;
+      if (negStatusFilter === 'RESOLVED' && !resolved) return false;
+      if (
+        negDeptFilter !== 'ALL' &&
+        String(r.department || '').toUpperCase() !== negDeptFilter
+      ) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        String(r.business_name || '').toLowerCase().includes(q) ||
+        String(r.owner_name || '').toLowerCase().includes(q) ||
+        String(r.barangay || '').toLowerCase().includes(q) ||
+        String(r.remarks || '').toLowerCase().includes(q) ||
+        String(r.department || '').toLowerCase().includes(q)
+      );
+    });
+  }, [negativeList, negSearch, negDeptFilter, negStatusFilter]);
+
+  // -------------------- Masterlist Add / Edit / Delete --------------------
+
+  const openAddBusinessModal = () => {
+    setEditingBusiness(null);
+    setBusinessForm(EMPTY_BUSINESS_FORM);
+    setBusinessFormError('');
+    setBusinessModalOpen(true);
+  };
+
+  const openEditBusinessModal = (row) => {
+    setEditingBusiness(row);
+    setBusinessForm({
+      business_name: row.business_name || '',
+      plate_no: row.plate_no || '',
+      barangay: row.barangay || '',
+      status: row.status || 'RENEWED',
+      sticker_no: row.sticker_no || '',
+      fsic_no: row.fsic_no || '',
+      or_no: row.or_no || '',
+      date_issued: formatDateValue(row.date_issued),
+    });
+    setBusinessFormError('');
+    setBusinessModalOpen(true);
+  };
+
+  const handleSaveBusiness = async (e) => {
+    e.preventDefault();
+    setBusinessFormError('');
+
+    const payload = {
+      business_name: businessForm.business_name.trim(),
+      plate_no: businessForm.plate_no.trim(),
+      barangay: businessForm.barangay.trim(),
+      status: businessForm.status.trim() || 'RENEWED',
+      sticker_no: businessForm.sticker_no.trim(),
+      fsic_no: businessForm.fsic_no.trim(),
+      or_no: businessForm.or_no.trim(),
+      date_issued: businessForm.date_issued.trim() || null,
+    };
+
+    if (!payload.business_name || !payload.plate_no) {
+      setBusinessFormError('Required ang Business Name at Business Plate No.');
+      return;
+    }
+
+    setIsSavingBusiness(true);
     try {
-      const pageSize = 1000;
-      let from = 0;
-      let allRows = [];
+      if (editingBusiness) {
+        let query = supabase.from('businesses').update(payload);
+        if (editingBusiness.id !== undefined && editingBusiness.id !== null) {
+          query = query.eq('id', editingBusiness.id);
+        } else {
+          query = query
+            .eq('business_name', editingBusiness.business_name)
+            .eq('plate_no', editingBusiness.plate_no);
+        }
 
-      while (true) {
+        const { data, error } = await query.select();
+        if (error) throw error;
+        if (!data || data.length === 0) {
+          throw new Error(
+            'Walang na-update na record. I-check kung may UPDATE RLS policy ang authenticated role sa businesses table.'
+          );
+        }
+
+        const updatedRow = data[0];
+        const targetKey = getBusinessKey(editingBusiness);
+        setBusinesses((prev) =>
+          sortBusinesses(
+            prev.map((item) => (getBusinessKey(item) === targetKey ? updatedRow : item))
+          )
+        );
+        showNotice('success', `Na-update na ang "${updatedRow.business_name}" (${updatedRow.plate_no}).`);
+      } else {
         const { data, error } = await supabase
           .from('businesses')
-          .select('business_name, barangay, plate_no')
-          .order('business_name', { ascending: true })
-          .range(from, from + pageSize - 1);
+          .insert([payload])
+          .select();
 
         if (error) throw error;
-        if (!data || data.length === 0) break;
+        if (!data || data.length === 0) {
+          throw new Error(
+            'Hindi na-save ang record. I-check kung may INSERT RLS policy ang authenticated role sa businesses table.'
+          );
+        }
 
-        allRows = allRows.concat(data);
-        if (data.length < pageSize || from >= 50000) break;
-        from += pageSize;
+        const insertedRow = data[0];
+        setBusinesses((prev) => sortBusinesses([...prev, insertedRow]));
+        showNotice('success', `Naidagdag na sa Masterlist ang "${insertedRow.business_name}".`);
       }
 
-      setMasterlist(allRows);
-      setTotalBusinessesCount(allRows.length);
+      setBusinessModalOpen(false);
+      setEditingBusiness(null);
+      setBusinessForm(EMPTY_BUSINESS_FORM);
     } catch (err) {
-      const { count } = await supabase
-        .from('businesses')
-        .select('*', { count: 'exact', head: true });
-      if (typeof count === 'number') setTotalBusinessesCount(count);
+      console.error('Save business error:', err);
+      setBusinessFormError(getFriendlyError(err, 'business record'));
     } finally {
-      setIsLoadingMasterlist(false);
+      setIsSavingBusiness(false);
     }
   };
 
-  const fetchNegativeList = async () => {
-    const { data } = await supabase
-      .from('negative_list')
-      .select('*')
-      .order('created_at', { ascending: false });
-    if (data) setNegativeRecords(data);
-  };
+  const requestDeleteBusiness = (row) => {
+    setConfirmModal({
+      title: 'Delete Business Record?',
+      description: `Sigurado ka bang gusto mong burahin ang "${row.business_name}" (Plate No: ${row.plate_no || 'N/A'}) sa Masterlist? Hindi na ito maibabalik.`,
+      confirmLabel: 'Yes, Delete Record',
+      variant: 'danger',
+      onConfirm: async () => {
+        let query = supabase.from('businesses').delete();
+        if (row.id !== undefined && row.id !== null) {
+          query = query.eq('id', row.id);
+        } else {
+          query = query
+            .eq('business_name', row.business_name)
+            .eq('plate_no', row.plate_no);
+        }
 
-  // Precomputed normalized index para mabilis ang cross-check
-  const masterIndex = useMemo(() => {
-    const byNorm = new Map();
-    const list = masterlist.map((b) => {
-      const norm = normalizeText(b.business_name);
-      if (norm) {
-        if (!byNorm.has(norm)) byNorm.set(norm, []);
-        byNorm.get(norm).push(b);
-      }
-      return {
-        ...b,
-        norm,
-        plateLower: String(b.plate_no || '').toLowerCase()
-      };
+        const { data, error } = await query.select();
+        if (error) throw error;
+        if (!data || data.length === 0) {
+          throw new Error(
+            'Walang naburang record. I-check kung may DELETE RLS policy ang authenticated role sa businesses table.'
+          );
+        }
+
+        const targetKey = getBusinessKey(row);
+        setBusinesses((prev) => prev.filter((item) => getBusinessKey(item) !== targetKey));
+        showNotice('success', `Nabura na ang "${row.business_name}" sa Masterlist.`);
+      },
     });
-    return { byNorm, list };
-  }, [masterlist]);
-
-  // Helper para i-check ang status ng isang negative record laban sa Masterlist
-  const getMasterMatchInfo = (businessName, ownerName = '') => {
-    const normBiz = normalizeText(businessName);
-    const normOwner = normalizeText(ownerName);
-    const brand = getBlanketBrand(businessName);
-
-    if (brand) {
-      const branchMatches = masterIndex.list.filter((b) =>
-        matchesBlanketBrand(b.norm, brand)
-      );
-      return { type: 'blanket', matches: branchMatches, brand };
-    }
-
-    const bizMatches = normBiz ? masterIndex.byNorm.get(normBiz) || [] : [];
-    const ownerMatches =
-      normOwner && normOwner !== normBiz ? masterIndex.byNorm.get(normOwner) || [] : [];
-    const combined = [...bizMatches, ...ownerMatches];
-
-    if (combined.length > 0) {
-      return { type: 'matched', matches: combined, brand: '' };
-    }
-
-    return { type: 'unlisted', matches: [], brand: '' };
   };
 
-  // Live Cross-Check status para sa form input
-  const currentMatchInfo = useMemo(() => {
-    if (!negBusinessName.trim() && !negOwnerName.trim()) return null;
-    return getMasterMatchInfo(negBusinessName, negOwnerName);
-  }, [negBusinessName, negOwnerName, masterIndex]);
+  // -------------------- Masterlist Excel Bulk Import & Export --------------------
 
-  // Live Autocomplete Suggestions (hanggang 8 items)
-  const autocompleteSuggestions = useMemo(() => {
-    const rawQuery = negBusinessName.trim().toLowerCase();
-    const normQuery = normalizeText(negBusinessName);
-    if (!normQuery || normQuery.length < 2 || getBlanketBrand(negBusinessName)) {
-      return [];
-    }
+  const handleMasterlistUpload = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
 
-    const startsWithMatches = [];
-    const containsMatches = [];
+    setIsUploadingMaster(true);
+    setMasterImportReport(null);
 
-    for (const item of masterIndex.list) {
-      if (item.norm.startsWith(normQuery)) {
-        startsWithMatches.push(item);
-      } else if (
-        item.norm.includes(normQuery) ||
-        (rawQuery.length >= 2 && item.plateLower.includes(rawQuery))
-      ) {
-        containsMatches.push(item);
+    try {
+      const arrayBuffer = await file.arrayBuffer();
+      const workbook = XLSX.read(arrayBuffer, { type: 'array' });
+      const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
+      const rawRows = XLSX.utils.sheet_to_json(firstSheet, { defval: '' });
+
+      if (!rawRows.length) {
+        throw new Error('Walang laman ang napiling Excel/CSV file.');
       }
-      if (startsWithMatches.length >= 8) break;
+
+      // Deduplicate by business_name + plate_no inside the file to avoid Postgres 21000 conflict errors
+      const dedupeMap = new Map();
+      let skipped = 0;
+
+      rawRows.forEach((raw) => {
+        const normalizedRow = {};
+        Object.keys(raw).forEach((k) => {
+          normalizedRow[normalizeHeaderKey(k)] = raw[k];
+        });
+
+        const businessName = pickField(normalizedRow, [
+          'businessname',
+          'registeredbusinessname',
+          'tradename',
+          'nameofbusiness',
+          'establishment',
+          'name',
+        ]);
+        const plateNo = pickField(normalizedRow, [
+          'plateno',
+          'platenumber',
+          'businessplateno',
+          'businessplatenumber',
+          'plate',
+          'permitno',
+        ]);
+
+        if (!businessName || !plateNo) {
+          skipped += 1;
+          return;
+        }
+
+        const dateRaw = pickField(normalizedRow, [
+          'dateissued',
+          'issueddate',
+          'date',
+          'paymentdate',
+          'ordate',
+        ]);
+
+        const record = {
+          business_name: businessName,
+          plate_no: plateNo,
+          barangay: pickField(normalizedRow, ['barangay', 'brgy', 'address']),
+          sticker_no: pickField(normalizedRow, ['stickerno', 'stickernumber', 'sticker']),
+          fsic_no: pickField(normalizedRow, ['fsicno', 'fsicnumber', 'fsic']),
+          or_no: pickField(normalizedRow, ['orno', 'ornumber', 'officialreceipt', 'or']),
+          status: pickField(normalizedRow, ['status', 'permitstatus', 'type']) || 'RENEWED',
+          date_issued: formatDateValue(dateRaw) || null,
+        };
+
+        const key = `${businessName.toUpperCase()}|||${plateNo.toUpperCase()}`;
+        dedupeMap.set(key, record);
+      });
+
+      const cleanRows = Array.from(dedupeMap.values());
+      if (!cleanRows.length) {
+        throw new Error(
+          'Walang valid rows na nakita. Siguraduhing may columns para sa Business Name at Plate No.'
+        );
+      }
+
+      for (let i = 0; i < cleanRows.length; i += UPSERT_BATCH_SIZE) {
+        const batch = cleanRows.slice(i, i + UPSERT_BATCH_SIZE);
+        const { error } = await supabase
+          .from('businesses')
+          .upsert(batch, { onConflict: 'business_name,plate_no' });
+
+        if (error) throw error;
+      }
+
+      await loadAllData({ silent: true });
+      setMasterImportReport({
+        synced: cleanRows.length,
+        skipped,
+        fileName: file.name,
+      });
+      showNotice(
+        'success',
+        `Na-sync ang ${cleanRows.length.toLocaleString()} records mula sa "${file.name}".`
+      );
+    } catch (err) {
+      console.error('Masterlist import error:', err);
+      showNotice('error', getFriendlyError(err, 'Masterlist import'));
+    } finally {
+      setIsUploadingMaster(false);
     }
+  };
 
-    return [...startsWithMatches, ...containsMatches].slice(0, 8);
-  }, [negBusinessName, masterIndex]);
+  const handleExportMasterlist = () => {
+    const exportRows = filteredBusinesses.map((b) => ({
+      'Business Name': b.business_name || '',
+      'Plate No.': b.plate_no || '',
+      Barangay: b.barangay || '',
+      Status: b.status || '',
+      'Sticker No.': b.sticker_no || '',
+      'FSIC No.': b.fsic_no || '',
+      'OR No.': b.or_no || '',
+      'Date Issued': formatDateValue(b.date_issued) || '',
+    }));
 
-  // Duplicate Active Hold Warning (same department + same normalized business name)
-  const existingActiveDuplicates = useMemo(() => {
-    const normInput = normalizeText(negBusinessName);
-    if (!normInput) return [];
-    return negativeRecords.filter(
-      (item) =>
-        !item.is_resolved &&
-        item.department === department &&
-        normalizeText(item.business_name) === normInput
-    );
-  }, [negBusinessName, department, negativeRecords]);
+    const ws = XLSX.utils.json_to_sheet(exportRows);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Masterlist');
+    const stamp = new Date().toISOString().slice(0, 10);
+    XLSX.writeFile(wb, `BPLO_Masterlist_${stamp}.xlsx`);
+  };
+
+  // -------------------- Negative List CRUD & Bulk Upload --------------------
 
   const handleSelectSuggestion = (biz) => {
-    setNegBusinessName(biz.business_name);
-    if (biz.barangay) {
-      setNegBarangay(biz.barangay);
-    }
+    setNegativeForm((prev) => ({
+      ...prev,
+      business_name: biz.business_name || '',
+      barangay: biz.barangay || prev.barangay,
+    }));
     setShowSuggestions(false);
   };
 
-  const handleLogin = async (e) => {
+  const handleAddNegativeRecord = async (e) => {
     e.preventDefault();
-    setLoginError('');
-    setIsLoggingIn(true);
-
-    const { error } = await supabase.auth.signInWithPassword({
-      email: email.trim(),
-      password
-    });
-
-    if (error) {
-      setLoginError(error.message || 'Invalid administrator credentials.');
+    const businessName = negativeForm.business_name.trim();
+    if (!businessName) {
+      showNotice('warning', 'Maglagay ng Business Name o Blanket Rule (hal. All ALFAMART).');
+      return;
     }
-    setIsLoggingIn(false);
+
+    setIsSavingNegative(true);
+    try {
+      const payload = {
+        department: negativeForm.department,
+        business_name: businessName,
+        owner_name: negativeForm.owner_name.trim(),
+        barangay: negativeForm.barangay.trim(),
+        remarks: negativeForm.remarks.trim(),
+        status: 'ACTIVE',
+        is_resolved: false,
+      };
+
+      const { data, error } = await supabase
+        .from('negative_list')
+        .insert([payload])
+        .select();
+
+      if (error) throw error;
+      if (!data || data.length === 0) {
+        throw new Error(
+          'Hindi na-save ang record. I-check ang INSERT RLS policy ng negative_list table.'
+        );
+      }
+
+      setNegativeList((prev) => [data[0], ...prev]);
+      setNegativeForm((prev) => ({
+        ...EMPTY_NEGATIVE_FORM,
+        department: prev.department,
+      }));
+      showNotice('success', `Na-encode na ang hold para sa "${businessName}" (${payload.department}).`);
+    } catch (err) {
+      console.error('Add negative record error:', err);
+      showNotice('error', getFriendlyError(err, 'Negative List record'));
+    } finally {
+      setIsSavingNegative(false);
+    }
+  };
+
+  const handleNegativeUpload = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    setIsUploadingNegative(true);
+    try {
+      const arrayBuffer = await file.arrayBuffer();
+      const workbook = XLSX.read(arrayBuffer, { type: 'array' });
+      const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
+      const rawRows = XLSX.utils.sheet_to_json(firstSheet, { defval: '' });
+
+      const cleanRows = [];
+      rawRows.forEach((raw) => {
+        const normalizedRow = {};
+        Object.keys(raw).forEach((k) => {
+          normalizedRow[normalizeHeaderKey(k)] = raw[k];
+        });
+
+        const businessName = pickField(normalizedRow, [
+          'businessname',
+          'establishment',
+          'tradename',
+          'name',
+        ]);
+        if (!businessName) return;
+
+        const deptRaw = pickField(normalizedRow, [
+          'department',
+          'office',
+          'dept',
+          'agency',
+        ]).toUpperCase();
+        const department = DEPARTMENTS.includes(deptRaw) ? deptRaw : 'MENRO';
+
+        cleanRows.push({
+          department,
+          business_name: businessName,
+          owner_name: pickField(normalizedRow, ['ownername', 'owner', 'taxpayer']),
+          barangay: pickField(normalizedRow, ['barangay', 'brgy', 'address']),
+          remarks: pickField(normalizedRow, [
+            'remarks',
+            'reason',
+            'violation',
+            'deficiency',
+            'notes',
+          ]),
+          status: 'ACTIVE',
+          is_resolved: false,
+        });
+      });
+
+      if (!cleanRows.length) {
+        throw new Error('Walang valid rows sa Negative List file.');
+      }
+
+      for (let i = 0; i < cleanRows.length; i += UPSERT_BATCH_SIZE) {
+        const batch = cleanRows.slice(i, i + UPSERT_BATCH_SIZE);
+        const { error } = await supabase.from('negative_list').insert(batch);
+        if (error) throw error;
+      }
+
+      await loadAllData({ silent: true });
+      showNotice('success', `Na-upload ang ${cleanRows.length} Negative List entries.`);
+    } catch (err) {
+      console.error('Negative bulk upload error:', err);
+      showNotice('error', getFriendlyError(err, 'Negative List upload'));
+    } finally {
+      setIsUploadingNegative(false);
+    }
+  };
+
+  const requestResolveNegative = (row) => {
+    setConfirmModal({
+      title: 'Clear / Resolve Hold?',
+      description: `Markahan bilang cleared/resolved ang hold ng "${row.business_name}" mula sa ${row.department}? Hindi na ito lalabas bilang active blocker sa public checker.`,
+      confirmLabel: 'Mark as Cleared',
+      variant: 'success',
+      onConfirm: async () => {
+        const { data, error } = await supabase
+          .from('negative_list')
+          .update({ is_resolved: true, status: 'RESOLVED' })
+          .eq('id', row.id)
+          .select();
+
+        if (error) throw error;
+        if (!data || data.length === 0) {
+          throw new Error('Walang na-update. I-check ang UPDATE RLS policy sa negative_list.');
+        }
+
+        setNegativeList((prev) => prev.map((item) => (item.id === row.id ? data[0] : item)));
+        showNotice('success', `Cleared na ang "${row.business_name}" (${row.department}).`);
+      },
+    });
+  };
+
+  const requestReopenNegative = (row) => {
+    setConfirmModal({
+      title: 'Reopen Hold Record?',
+      description: `Ibalik sa ACTIVE hold status ang "${row.business_name}" (${row.department})? Muli itong magfa-flag sa public verification portal.`,
+      confirmLabel: 'Reopen Hold',
+      variant: 'warning',
+      onConfirm: async () => {
+        const { data, error } = await supabase
+          .from('negative_list')
+          .update({ is_resolved: false, status: 'ACTIVE' })
+          .eq('id', row.id)
+          .select();
+
+        if (error) throw error;
+        if (!data || data.length === 0) {
+          throw new Error('Walang na-update. I-check ang UPDATE RLS policy sa negative_list.');
+        }
+
+        setNegativeList((prev) => prev.map((item) => (item.id === row.id ? data[0] : item)));
+        showNotice('success', `Na-reopen na ang active hold para sa "${row.business_name}".`);
+      },
+    });
+  };
+
+  const requestDeleteNegative = (row) => {
+    setConfirmModal({
+      title: 'Permanently Delete Hold?',
+      description: `Sigurado ka bang gusto mong permanenteng burahin ang ${row.department} entry para sa "${row.business_name}"?`,
+      confirmLabel: 'Yes, Delete Permanently',
+      variant: 'danger',
+      onConfirm: async () => {
+        const { data, error } = await supabase
+          .from('negative_list')
+          .delete()
+          .eq('id', row.id)
+          .select();
+
+        if (error) throw error;
+        if (!data || data.length === 0) {
+          throw new Error('Walang nabura. I-check ang DELETE RLS policy sa negative_list.');
+        }
+
+        setNegativeList((prev) => prev.filter((item) => item.id !== row.id));
+        showNotice('success', `Nabura na ang Negative List entry para sa "${row.business_name}".`);
+      },
+    });
+  };
+
+  const executeConfirmModal = async () => {
+    if (!confirmModal?.onConfirm) return;
+    setIsConfirmLoading(true);
+    try {
+      await confirmModal.onConfirm();
+      setConfirmModal(null);
+    } catch (err) {
+      console.error('Confirm action error:', err);
+      showNotice('error', getFriendlyError(err, 'action'));
+      setConfirmModal(null);
+    } finally {
+      setIsConfirmLoading(false);
+    }
   };
 
   const handleLogout = async () => {
-    await supabase.auth.signOut();
-    setSession(null);
-  };
-
-  // Smart Excel/CSV Parser (raw: false preserves formatted dates like 1/5/2026)
-  const processSpreadsheetFile = (file) => {
-    setParseError('');
-    setSyncMessage('');
-    setParsedRecords([]);
-
-    if (!file) return;
-    setSelectedFile(file);
-
-    const reader = new FileReader();
-    reader.onload = (event) => {
-      try {
-        const data = new Uint8Array(event.target.result);
-        const workbook = XLSX.read(data, { type: 'array' });
-        const sheetName = workbook.SheetNames[0];
-        const worksheet = workbook.Sheets[sheetName];
-        const rawRows = XLSX.utils.sheet_to_json(worksheet, {
-          header: 1,
-          defval: '',
-          raw: false
-        });
-
-        const headerRowIndex = rawRows.findIndex((row) =>
-          row.some((cell) => String(cell).trim().toUpperCase() === 'BUSINESS NAME')
-        );
-
-        if (headerRowIndex === -1) {
-          setParseError(
-            'Could not find a "BUSINESS NAME" column header in the uploaded file.'
-          );
-          return;
-        }
-
-        const headers = rawRows[headerRowIndex].map((h) => String(h).trim().toUpperCase());
-        const idxName = headers.findIndex((h) => h.includes('BUSINESS NAME'));
-        const idxBrgy = headers.findIndex((h) => h.includes('BARANGAY'));
-        const idxPlate = headers.findIndex((h) => h.includes('PLATE'));
-        const idxSticker = headers.findIndex((h) => h.includes('STICKER'));
-        const idxFsic = headers.findIndex((h) => h.includes('FSIC'));
-        const idxOr = headers.findIndex((h) => h.includes('OR NO'));
-        const idxStatus = headers.findIndex((h) => h === 'STATUS');
-        const idxDate = headers.findIndex((h) => h.includes('DATE ISSUED'));
-
-        const cleanData = [];
-        for (let i = headerRowIndex + 1; i < rawRows.length; i++) {
-          const row = rawRows[i];
-          const bName = String(row[idxName] || '').trim();
-          const pNo = String(row[idxPlate] || '').trim();
-
-          if (!bName || !pNo) continue;
-
-          cleanData.push({
-            business_name: bName,
-            barangay: idxBrgy !== -1 ? String(row[idxBrgy] || '').trim() : '',
-            plate_no: pNo,
-            sticker_no: idxSticker !== -1 ? String(row[idxSticker] || '').trim() : '',
-            fsic_no: idxFsic !== -1 ? String(row[idxFsic] || '').trim() : '',
-            or_no: idxOr !== -1 ? String(row[idxOr] || '').trim() : '',
-            status: idxStatus !== -1 ? String(row[idxStatus] || '').trim() : 'RENEWAL',
-            date_issued: idxDate !== -1 ? String(row[idxDate] || '').trim() : ''
-          });
-        }
-
-        if (cleanData.length === 0) {
-          setParseError('No valid business rows with both Business Name and Plate No. were found.');
-          return;
-        }
-
-        setParsedRecords(cleanData);
-      } catch (err) {
-        setParseError('Error reading spreadsheet. Please upload a valid .xlsx or .csv file.');
-      }
-    };
-    reader.readAsArrayBuffer(file);
-  };
-
-  const handleSyncToSupabase = async () => {
-    if (parsedRecords.length === 0) return;
-    setIsSyncing(true);
-    setParseError('');
-    setSyncMessage('');
-
     try {
-      const uniqueMap = new Map();
-      parsedRecords.forEach((item) => {
-        const key = `${item.business_name.toLowerCase()}__${item.plate_no.toLowerCase()}`;
-        uniqueMap.set(key, item);
-      });
-      const deduped = Array.from(uniqueMap.values());
-
-      const chunkSize = 500;
-      for (let i = 0; i < deduped.length; i += chunkSize) {
-        const chunk = deduped.slice(i, i + chunkSize);
-        const { error } = await supabase
-          .from('businesses')
-          .upsert(chunk, { onConflict: 'business_name,plate_no' });
-
-        if (error) throw error;
+      if (onLogout) {
+        await onLogout();
+      } else {
+        await supabase.auth.signOut();
       }
-
-      setSyncMessage(`Successfully synced ${deduped.length} business records to Supabase!`);
-      await fetchMasterlist();
     } catch (err) {
-      setParseError(err.message || 'Database sync failed.');
-    } finally {
-      setIsSyncing(false);
+      console.error('Logout error:', err);
     }
   };
 
-  // Bulk Excel/CSV Upload for a selected Department's Negative List
-  const handleBulkNegativeUpload = (file) => {
-    if (!file) return;
-    setNegFeedback('');
+  // -------------------- Render --------------------
 
-    const reader = new FileReader();
-    reader.onload = async (event) => {
-      try {
-        const data = new Uint8Array(event.target.result);
-        const workbook = XLSX.read(data, { type: 'array' });
-        const worksheet = workbook.Sheets[workbook.SheetNames[0]];
-        const rows = XLSX.utils.sheet_to_json(worksheet, { defval: '', raw: false });
-
-        const mapped = rows
-          .map((r) => {
-            const keys = Object.keys(r);
-            const getVal = (patterns) => {
-              const foundKey = keys.find((k) =>
-                patterns.some((p) => k.trim().toLowerCase().includes(p))
-              );
-              return foundKey ? String(r[foundKey] || '').trim() : '';
-            };
-
-            const bName = getVal(['business name', 'establishment', 'name of owner']);
-            const owner = getVal(['owner', 'name of owner']);
-            const brgy = getVal(['barangay', 'address']);
-            const remarks = getVal(['remarks', 'findings', 'violation']);
-            const status = getVal(['status']) || 'Pending';
-
-            if (!bName || !remarks) return null;
-
-            return {
-              department,
-              business_name: bName,
-              owner_name: owner !== bName ? owner : '',
-              barangay: brgy,
-              remarks,
-              status,
-              is_resolved: false
-            };
-          })
-          .filter(Boolean);
-
-        if (mapped.length === 0) {
-          setNegFeedback(
-            'Error: No valid rows found. Ensure columns include Business Name/Establishment and Remarks/Findings.'
-          );
-          return;
-        }
-
-        const { error } = await supabase.from('negative_list').insert(mapped);
-        if (error) throw error;
-
-        const unlistedCount = mapped.filter(
-          (row) => getMasterMatchInfo(row.business_name, row.owner_name).type === 'unlisted'
-        ).length;
-        const matchedCount = mapped.length - unlistedCount;
-
-        setNegFeedback(
-          `Imported ${mapped.length} records into ${department} Negative List (${matchedCount} matched Masterlist/Blanket, ${unlistedCount} unlisted).`
-        );
-        fetchNegativeList();
-      } catch (err) {
-        setNegFeedback(`Bulk import error: ${err.message}`);
-      }
-    };
-    reader.readAsArrayBuffer(file);
-  };
-
-  const handleAddNegativeEntry = async (e) => {
-    e.preventDefault();
-    setNegFeedback('');
-    setIsSavingNeg(true);
-
-    const trimmedName = negBusinessName.trim();
-    const trimmedOwner = negOwnerName.trim();
-    const matchInfo = getMasterMatchInfo(trimmedName, trimmedOwner);
-
-    const { error } = await supabase.from('negative_list').insert([
-      {
-        department,
-        business_name: trimmedName,
-        owner_name: trimmedOwner,
-        barangay: negBarangay.trim(),
-        remarks: negRemarks.trim(),
-        status: negStatus.trim() || 'Pending',
-        is_resolved: false
-      }
-    ]);
-
-    if (error) {
-      setNegFeedback(`Error: ${error.message}`);
-    } else {
-      const tag =
-        matchInfo.type === 'matched'
-          ? 'Matched in Masterlist'
-          : matchInfo.type === 'blanket'
-          ? `Blanket Rule: ${matchInfo.matches.length} match(es)`
-          : 'Saved as Unlisted / Watchlist';
-
-      setNegFeedback(`Added "${trimmedName}" to ${department} Negative List (${tag}).`);
-      setNegBusinessName('');
-      setNegOwnerName('');
-      setNegBarangay('');
-      setNegRemarks('');
-      setNegStatus('Pending');
-      setShowSuggestions(false);
-      fetchNegativeList();
-    }
-    setIsSavingNeg(false);
-  };
-
-  // Executes confirmed Clear, Reopen, or Delete action
-  const executeConfirmedAction = async () => {
-    if (!confirmAction) return;
-    setIsProcessingAction(true);
-
-    try {
-      const { type, item } = confirmAction;
-
-      if (type === 'clear' || type === 'reopen') {
-        const { error } = await supabase
-          .from('negative_list')
-          .update({ is_resolved: type === 'clear' })
-          .eq('id', item.id);
-        if (error) throw error;
-      } else if (type === 'delete') {
-        const { error } = await supabase
-          .from('negative_list')
-          .delete()
-          .eq('id', item.id);
-        if (error) throw error;
-      }
-
-      await fetchNegativeList();
-      setConfirmAction(null);
-    } catch (err) {
-      setNegFeedback(`Action failed: ${err.message}`);
-      setConfirmAction(null);
-    } finally {
-      setIsProcessingAction(false);
-    }
-  };
-
-  const filteredNegativeRecords = negativeRecords.filter((item) => {
-    const matchesOffice = filterOffice === 'ALL' || item.department === filterOffice;
-    const q = searchNegQuery.trim().toLowerCase();
-    const matchesQuery =
-      !q ||
-      (item.business_name && item.business_name.toLowerCase().includes(q)) ||
-      (item.owner_name && item.owner_name.toLowerCase().includes(q)) ||
-      (item.remarks && item.remarks.toLowerCase().includes(q));
-    return matchesOffice && matchesQuery;
-  });
-
-  if (authLoading) {
-    return (
-      <div className="min-h-[100dvh] w-full bg-slate-100 flex items-center justify-center">
-        <Loader2 className="w-7 h-7 animate-spin text-blue-900" />
-      </div>
-    );
-  }
-
-  // VIEW 1: ADMIN LOGIN
-  if (!session) {
-    return (
-      <div className="min-h-[100dvh] w-full bg-slate-100 flex flex-col justify-center py-6 px-4 sm:px-6 lg:px-8">
-        <div className="animate-page-enter max-w-md w-full mx-auto">
-          <button
-            type="button"
-            onClick={onExitAdmin}
-            className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-600 hover:text-blue-900 mb-5 py-1 transition cursor-pointer"
-          >
-            <ArrowLeft className="w-4 h-4" />
-            Back to Public Verification Portal
-          </button>
-
-          <div className="bg-white rounded-xl shadow-md border border-slate-200 overflow-hidden">
-            <div className="bg-blue-950 px-5 sm:px-6 py-5 sm:py-6 text-white border-b-4 border-amber-500">
-              <div className="flex items-center gap-3">
-                <div className="p-2.5 bg-white/10 rounded-lg border border-white/20 shrink-0">
-                  <Lock className="w-6 h-6 text-amber-400" />
-                </div>
-                <div>
-                  <p className="text-[11px] sm:text-xs uppercase tracking-wider text-blue-200 font-semibold">
-                    Restricted Access
-                  </p>
-                  <h2 className="text-base sm:text-lg font-bold">BPLO Staff & Admin Login</h2>
-                </div>
-              </div>
-            </div>
-
-            <form onSubmit={handleLogin} className="p-5 sm:p-8 space-y-4 sm:space-y-5">
-              <div>
-                <label className="block text-sm font-semibold text-slate-700 mb-1.5">
-                  Admin Email Address
-                </label>
-                <div className="relative">
-                  <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5 sm:top-3" />
-                  <input
-                    type="email"
-                    required
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    placeholder="admin@bplo.gov.ph"
-                    className="w-full pl-10 pr-3.5 py-3 sm:py-2.5 bg-slate-50 border border-slate-300 rounded-lg text-base sm:text-sm focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-800"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-sm font-semibold text-slate-700 mb-1.5">
-                  Password
-                </label>
-                <div className="relative">
-                  <KeyRound className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5 sm:top-3" />
-                  <input
-                    type={showPassword ? 'text' : 'password'}
-                    required
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder="••••••••••••"
-                    className="w-full pl-10 pr-11 py-3 sm:py-2.5 bg-slate-50 border border-slate-300 rounded-lg text-base sm:text-sm focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-800"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword(!showPassword)}
-                    className="absolute right-3 top-3 sm:top-2.5 p-0.5 text-slate-400 hover:text-slate-600 cursor-pointer"
-                  >
-                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                  </button>
-                </div>
-              </div>
-
-              {loginError && (
-                <div className="flex items-start gap-2 p-3 rounded-lg bg-red-50 border border-red-200 text-red-800 text-xs leading-relaxed">
-                  <ShieldAlert className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
-                  <span>{loginError}</span>
-                </div>
-              )}
-
-              <button
-                type="submit"
-                disabled={isLoggingIn}
-                className="w-full min-h-[48px] py-3 px-4 bg-blue-900 hover:bg-blue-800 text-white font-semibold text-sm sm:text-base rounded-lg shadow-sm transition cursor-pointer"
-              >
-                {isLoggingIn ? 'Signing in...' : 'Sign In to Admin Dashboard'}
-              </button>
-            </form>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  // VIEW 2: ADMIN DASHBOARD
   return (
-    <div className="min-h-[100dvh] w-full bg-slate-50 text-slate-800 flex flex-col">
-      <header className="w-full bg-slate-900 text-white border-b-4 border-amber-500 shadow-sm">
-        <div className="max-w-6xl mx-auto px-4 py-3.5 sm:py-4 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="bg-amber-500/20 p-2 rounded-lg border border-amber-400/30 shrink-0">
-              <Database className="w-5 h-5 sm:w-6 sm:h-6 text-amber-400" />
-            </div>
-            <div className="min-w-0">
-              <span className="block text-[10px] sm:text-[11px] uppercase tracking-wider text-amber-400 font-bold truncate">
-                BPLO Angat Database Console
-              </span>
-              <h1 className="text-sm sm:text-lg font-bold truncate">
-                Masterlist & Negative List Manager
-              </h1>
-            </div>
+    <div className="min-h-screen bg-slate-50 text-slate-900 pb-14">
+      {/* Admin Top Header */}
+      <div className="bg-blue-950 text-white border-b-4 border-amber-500 shadow-sm">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div>
+            <p className="text-[11px] font-semibold uppercase tracking-widest text-amber-400">
+              BPLO Angat • Admin Management Console
+            </p>
+            <h1 className="text-xl sm:text-2xl font-bold tracking-tight">
+              Masterlist &amp; Negative List Portal
+            </h1>
+            <p className="text-xs text-blue-200 mt-0.5">Signed in as {adminLabel}</p>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2">
+            {onBack && (
+              <button
+                type="button"
+                onClick={onBack}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-blue-900 hover:bg-blue-800 text-xs font-medium text-white border border-blue-700 transition cursor-pointer"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                Public Portal
+              </button>
+            )}
             <button
               type="button"
-              onClick={onExitAdmin}
-              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg border border-slate-700 transition cursor-pointer"
+              onClick={() => loadAllData({ silent: true })}
+              disabled={isRefreshing}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-blue-900 hover:bg-blue-800 text-xs font-medium text-white border border-blue-700 transition disabled:opacity-60 cursor-pointer"
             >
-              <Search className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Public View</span>
+              <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
+              Refresh Data
             </button>
             <button
               type="button"
               onClick={handleLogout}
-              className="inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-2 text-xs font-semibold bg-red-600 hover:bg-red-700 text-white rounded-lg transition cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-xs font-semibold text-white transition cursor-pointer"
             >
               <LogOut className="w-3.5 h-3.5" />
-              <span>Logout</span>
+              Sign Out
             </button>
           </div>
         </div>
-      </header>
+      </div>
 
-      <main className="animate-page-enter flex-1 max-w-6xl w-full mx-auto px-4 py-6 sm:py-8 space-y-6">
-        {/* TABS */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3">
-          <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              onClick={() => setActiveTab('masterlist')}
-              className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-lg text-xs sm:text-sm font-semibold transition cursor-pointer ${
-                activeTab === 'masterlist'
-                  ? 'bg-blue-900 text-white shadow-sm'
-                  : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-100'
-              }`}
-            >
-              <FileSpreadsheet className="w-4 h-4" />
-              1. Masterlist Importer ({totalBusinessesCount} Live)
-            </button>
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 mt-6 space-y-5">
+        {/* Summary Stats */}
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs flex items-center justify-between">
+            <div>
+              <p className="text-xs font-medium text-slate-500 uppercase tracking-wide">
+                Total Masterlist Records
+              </p>
+              <p className="text-2xl font-bold text-slate-900 mt-1">
+                {isLoadingData ? '—' : businesses.length.toLocaleString()}
+              </p>
+            </div>
+            <div className="w-10 h-10 rounded-lg bg-blue-50 text-blue-900 flex items-center justify-center">
+              <Building2 className="w-5 h-5" />
+            </div>
+          </div>
 
-            <button
-              type="button"
-              onClick={() => setActiveTab('negative')}
-              className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-lg text-xs sm:text-sm font-semibold transition cursor-pointer ${
-                activeTab === 'negative'
-                  ? 'bg-blue-900 text-white shadow-sm'
-                  : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-100'
-              }`}
-            >
-              <ListChecks className="w-4 h-4" />
-              2. Negative List ({negativeRecords.filter((r) => !r.is_resolved).length} Active)
-            </button>
+          <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs flex items-center justify-between">
+            <div>
+              <p className="text-xs font-medium text-slate-500 uppercase tracking-wide">
+                Active Negative Holds
+              </p>
+              <p className="text-2xl font-bold text-rose-700 mt-1">
+                {isLoadingData ? '—' : activeNegativeList.length.toLocaleString()}
+              </p>
+            </div>
+            <div className="w-10 h-10 rounded-lg bg-rose-50 text-rose-700 flex items-center justify-center">
+              <ShieldAlert className="w-5 h-5" />
+            </div>
+          </div>
+
+          <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs flex items-center justify-between">
+            <div>
+              <p className="text-xs font-medium text-slate-500 uppercase tracking-wide">
+                Barangays Covered
+              </p>
+              <p className="text-2xl font-bold text-emerald-700 mt-1">
+                {isLoadingData ? '—' : barangayOptions.length.toLocaleString()}
+              </p>
+            </div>
+            <div className="w-10 h-10 rounded-lg bg-emerald-50 text-emerald-700 flex items-center justify-center">
+              <CheckCircle2 className="w-5 h-5" />
+            </div>
           </div>
         </div>
 
-        {/* TAB 1: EXCEL MASTERLIST IMPORTER */}
-        {activeTab === 'masterlist' && (
-          <div className="space-y-6">
-            <section className="bg-white rounded-xl shadow-sm border border-slate-200 p-5 sm:p-6">
-              <div className="mb-4">
-                <h2 className="text-base sm:text-lg font-bold text-slate-900">
-                  Upload Business Permit 2026 Masterlist
-                </h2>
-                <p className="text-xs sm:text-sm text-slate-600 mt-1">
-                  Upload the official BPLO Excel file (<code>.xlsx</code> or <code>.csv</code>).
-                  Automatically detects <code>BUSINESS NAME</code>, <code>BARANGAY</code>,{' '}
-                  <code>PLATE NO</code>, <code>STICKER NO</code>, <code>STATUS</code>, and{' '}
-                  <code>DATE ISSUED</code>.
-                </p>
-              </div>
-
-              <div
-                onDragOver={(e) => {
-                  e.preventDefault();
-                  setIsDragging(true);
-                }}
-                onDragLeave={() => setIsDragging(false)}
-                onDrop={(e) => {
-                  e.preventDefault();
-                  setIsDragging(false);
-                  processSpreadsheetFile(e.dataTransfer.files?.[0]);
-                }}
-                className={`border-2 border-dashed rounded-xl p-6 sm:p-8 text-center transition ${
-                  isDragging
-                    ? 'border-blue-600 bg-blue-50/60'
-                    : 'border-slate-300 bg-slate-50/60 hover:border-blue-500'
-                }`}
-              >
-                <UploadCloud className="w-10 h-10 text-blue-800 mx-auto mb-3" />
-                <p className="text-xs sm:text-sm font-semibold text-slate-800">
-                  Drag and drop your Excel/CSV file here, or{' '}
-                  <label className="text-blue-700 underline cursor-pointer hover:text-blue-900">
-                    browse from device
-                    <input
-                      type="file"
-                      accept=".xlsx,.xls,.csv"
-                      onChange={(e) => {
-                        processSpreadsheetFile(e.target.files?.[0]);
-                        e.target.value = '';
-                      }}
-                      className="hidden"
-                    />
-                  </label>
-                </p>
-                <p className="text-[11px] sm:text-xs text-slate-500 mt-1">
-                  Supports .xlsx, .xls, and .csv files
-                </p>
-
-                {selectedFile && (
-                  <div className="mt-4 inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-blue-100 text-blue-900 text-xs font-semibold">
-                    <FileSpreadsheet className="w-4 h-4 shrink-0" />
-                    <span>{selectedFile.name}</span>
-                  </div>
-                )}
-              </div>
-
-              {parseError && (
-                <div className="mt-4 flex items-start gap-2 p-3.5 rounded-lg bg-red-50 border border-red-200 text-red-800 text-xs sm:text-sm">
-                  <AlertTriangle className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
-                  <span>{parseError}</span>
-                </div>
+        {/* Inline Notice Banner */}
+        {notice && (
+          <div
+            className={`flex items-start justify-between gap-3 rounded-xl px-4 py-3 text-sm border ${
+              notice.type === 'success'
+                ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                : notice.type === 'warning'
+                ? 'bg-amber-50 border-amber-200 text-amber-900'
+                : 'bg-rose-50 border-rose-200 text-rose-900'
+            }`}
+          >
+            <div className="flex items-start gap-2">
+              {notice.type === 'success' ? (
+                <CheckCircle2 className="w-4 h-4 mt-0.5 shrink-0 text-emerald-600" />
+              ) : (
+                <AlertTriangle
+                  className={`w-4 h-4 mt-0.5 shrink-0 ${
+                    notice.type === 'warning' ? 'text-amber-600' : 'text-rose-600'
+                  }`}
+                />
               )}
-
-              {syncMessage && (
-                <div className="mt-4 flex items-start gap-2 p-3.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs sm:text-sm">
-                  <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
-                  <span>{syncMessage}</span>
-                </div>
-              )}
-            </section>
-
-            {parsedRecords.length > 0 && (
-              <section className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
-                <div className="px-4 sm:px-6 py-4 bg-slate-100 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                  <div>
-                    <h3 className="font-bold text-slate-900 text-xs sm:text-sm uppercase tracking-wide">
-                      Extracted Masterlist ({parsedRecords.length} Businesses)
-                    </h3>
-                    <p className="text-[11px] text-slate-500">
-                      Previewing first 10 rows before saving to live database.
-                    </p>
-                  </div>
-
-                  <button
-                    type="button"
-                    disabled={isSyncing}
-                    onClick={handleSyncToSupabase}
-                    className="w-full sm:w-auto min-h-[44px] inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 disabled:bg-emerald-400 text-white text-xs sm:text-sm font-semibold rounded-lg shadow-sm transition cursor-pointer"
-                  >
-                    {isSyncing ? (
-                      <>
-                        <Loader2 className="w-4 h-4 animate-spin" />
-                        <span>Syncing to Supabase...</span>
-                      </>
-                    ) : (
-                      <>
-                        <CheckCircle2 className="w-4 h-4" />
-                        <span>Upload & Sync to Live Database</span>
-                      </>
-                    )}
-                  </button>
-                </div>
-
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left border-collapse text-xs sm:text-sm">
-                    <thead>
-                      <tr className="bg-slate-50 border-b border-slate-200 text-slate-700 font-bold">
-                        <th className="py-3 px-4">#</th>
-                        <th className="py-3 px-4">Business Name</th>
-                        <th className="py-3 px-4">Barangay</th>
-                        <th className="py-3 px-4">Plate No.</th>
-                        <th className="py-3 px-4">Sticker No.</th>
-                        <th className="py-3 px-4">Status</th>
-                        <th className="py-3 px-4">Date Issued</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-200">
-                      {parsedRecords.slice(0, 10).map((row, idx) => (
-                        <tr key={idx} className="hover:bg-slate-50">
-                          <td className="py-2.5 px-4 text-slate-400 font-mono">{idx + 1}</td>
-                          <td className="py-2.5 px-4 font-semibold text-slate-900">
-                            {row.business_name}
-                          </td>
-                          <td className="py-2.5 px-4">{row.barangay}</td>
-                          <td className="py-2.5 px-4 font-mono">{row.plate_no}</td>
-                          <td className="py-2.5 px-4 font-mono">{row.sticker_no}</td>
-                          <td className="py-2.5 px-4">{row.status}</td>
-                          <td className="py-2.5 px-4">{row.date_issued}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </section>
-            )}
+              <span>{notice.text}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setNotice(null)}
+              className="text-slate-500 hover:text-slate-800 cursor-pointer"
+              aria-label="Close message"
+            >
+              <X className="w-4 h-4" />
+            </button>
           </div>
         )}
 
-        {/* TAB 2: NEGATIVE LIST ENCODER */}
-        {activeTab === 'negative' && (
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-            {/* Encoder Form */}
-            <div className="space-y-4 h-fit">
-              <form
-                onSubmit={handleAddNegativeEntry}
-                className="bg-white rounded-xl shadow-sm border border-slate-200 p-5 sm:p-6 space-y-4"
+        {/* Navigation Tabs */}
+        <div className="flex flex-wrap gap-2 border-b border-slate-200">
+          <button
+            type="button"
+            onClick={() => setActiveTab('masterlist')}
+            className={`inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold rounded-t-xl border-b-2 transition cursor-pointer ${
+              activeTab === 'masterlist'
+                ? 'border-blue-900 text-blue-900 bg-white'
+                : 'border-transparent text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <Building2 className="w-4 h-4" />
+            1. Masterlist Directory &amp; Importer
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('negative')}
+            className={`inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold rounded-t-xl border-b-2 transition cursor-pointer ${
+              activeTab === 'negative'
+                ? 'border-blue-900 text-blue-900 bg-white'
+                : 'border-transparent text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <ShieldAlert className="w-4 h-4" />
+            2. Negative List Manager
+            {activeNegativeList.length > 0 && (
+              <span className="ml-1 px-2 py-0.5 text-[11px] font-bold rounded-full bg-rose-100 text-rose-700">
+                {activeNegativeList.length}
+              </span>
+            )}
+          </button>
+        </div>
+
+        {/* Loading State */}
+        {isLoadingData ? (
+          <div className="bg-white rounded-2xl border border-slate-200 p-12 flex flex-col items-center justify-center text-slate-500 gap-3">
+            <Loader2 className="w-7 h-7 animate-spin text-blue-900" />
+            <p className="text-sm font-medium">Loading BPLO records from Supabase...</p>
+          </div>
+        ) : activeTab === 'masterlist' ? (
+          /* ======================= TAB 1: MASTERLIST ======================= */
+          <div className="space-y-5">
+            {/* Collapsible Bulk Excel Importer */}
+            <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+              <button
+                type="button"
+                onClick={() => setShowImporter((prev) => !prev)}
+                className="w-full px-5 py-4 flex items-center justify-between gap-3 text-left hover:bg-slate-50 transition cursor-pointer"
               >
-                <div className="flex items-center justify-between">
-                  <h2 className="text-base font-bold text-slate-900">
-                    Encode Negative Record
-                  </h2>
-                  <label className="text-xs font-semibold text-blue-700 hover:text-blue-900 underline cursor-pointer">
-                    Bulk .XLSX/.CSV
-                    <input
-                      type="file"
-                      accept=".xlsx,.xls,.csv"
-                      onChange={(e) => {
-                        handleBulkNegativeUpload(e.target.files?.[0]);
-                        e.target.value = '';
-                      }}
-                      className="hidden"
-                    />
-                  </label>
+                <div className="flex items-center gap-3">
+                  <div className="w-9 h-9 rounded-lg bg-blue-50 text-blue-900 flex items-center justify-center shrink-0">
+                    <FileSpreadsheet className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h2 className="text-sm font-bold text-slate-900">
+                      Bulk Import Masterlist (.xlsx / .csv)
+                    </h2>
+                    <p className="text-xs text-slate-500">
+                      Para sa malakihang sync/update mula sa Excel file (automatic upsert by Business Name + Plate No.)
+                    </p>
+                  </div>
                 </div>
+                {showImporter ? (
+                  <ChevronUp className="w-5 h-5 text-slate-400 shrink-0" />
+                ) : (
+                  <ChevronDown className="w-5 h-5 text-slate-400 shrink-0" />
+                )}
+              </button>
 
-                <div>
-                  <label className="block text-xs font-bold uppercase text-slate-600 mb-1">
-                    Department / Office <span className="text-red-600">*</span>
-                  </label>
-                  <select
-                    value={department}
-                    onChange={(e) => setDepartment(e.target.value)}
-                    className="w-full px-3 py-2.5 bg-slate-50 border border-slate-300 rounded-lg text-sm font-semibold focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-800"
-                  >
-                    <option value="MENRO">MENRO (Environment)</option>
-                    <option value="MHO">MHO (Municipal Health Office)</option>
-                    <option value="OME">OME (Municipal Engineer)</option>
-                    <option value="BFP">BFP (Bureau of Fire Protection)</option>
-                  </select>
-                </div>
+              {showImporter && (
+                <div className="px-5 pb-5 pt-2 border-t border-slate-100 space-y-3">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-dashed border-blue-300 bg-blue-50/40 p-4">
+                    <div className="text-xs text-slate-600 space-y-1">
+                      <p className="font-semibold text-slate-800">
+                        Supported Columns:
+                      </p>
+                      <p>
+                        <span className="font-mono text-[11px] bg-white px-1.5 py-0.5 rounded border border-slate-200">
+                          Business Name
+                        </span>{' '}
+                        <span className="font-mono text-[11px] bg-white px-1.5 py-0.5 rounded border border-slate-200">
+                          Plate No.
+                        </span>{' '}
+                        (required), plus optional Barangay, Sticker No., FSIC No., OR No., Status, Date Issued.
+                      </p>
+                    </div>
+                    <div>
+                      <input
+                        ref={masterFileRef}
+                        type="file"
+                        accept=".xlsx,.xls,.csv"
+                        onChange={handleMasterlistUpload}
+                        className="hidden"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => masterFileRef.current?.click()}
+                        disabled={isUploadingMaster}
+                        className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-blue-900 hover:bg-blue-800 text-white text-xs font-semibold transition disabled:opacity-60 cursor-pointer whitespace-nowrap"
+                      >
+                        {isUploadingMaster ? (
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                        ) : (
+                          <Upload className="w-4 h-4" />
+                        )}
+                        {isUploadingMaster ? 'Importing...' : 'Choose Excel / CSV'}
+                      </button>
+                    </div>
+                  </div>
 
-                {/* BUSINESS NAME + LIVE AUTOCOMPLETE + SOFT CROSS-CHECK */}
-                <div ref={suggestionsWrapperRef} className="relative">
-                  <div className="flex items-center justify-between mb-1">
-                    <label className="block text-xs font-bold uppercase text-slate-600">
-                      Business / Establishment Name <span className="text-red-600">*</span>
-                    </label>
-                    {isLoadingMasterlist && (
-                      <span className="text-[10px] text-slate-400 inline-flex items-center gap-1">
-                        <Loader2 className="w-3 h-3 animate-spin" />
-                        Indexing...
+                  {masterImportReport && (
+                    <div className="text-xs text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2 flex items-center gap-2">
+                      <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                      <span>
+                        Last sync: <strong>{masterImportReport.fileName}</strong> —{' '}
+                        {masterImportReport.synced.toLocaleString()} synced
+                        {masterImportReport.skipped > 0
+                          ? `, ${masterImportReport.skipped} skipped (missing Business Name or Plate No.)`
+                          : ''}
+                        .
                       </span>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* Live Searchable & Editable Masterlist Directory */}
+            <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+              <div className="p-5 border-b border-slate-200 space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                  <div>
+                    <h2 className="text-lg font-bold text-slate-900">
+                      Live Masterlist Directory
+                    </h2>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      Showing{' '}
+                      <span className="font-semibold text-slate-700">
+                        {filteredBusinesses.length.toLocaleString()}
+                      </span>{' '}
+                      of {businesses.length.toLocaleString()} registered businesses. Pwede nang mag-search, mag-add, at mag-edit direkta rito.
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleExportMasterlist}
+                      disabled={filteredBusinesses.length === 0}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 transition disabled:opacity-50 cursor-pointer"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      Export .xlsx
+                    </button>
+                    <button
+                      type="button"
+                      onClick={openAddBusinessModal}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-blue-900 hover:bg-blue-800 text-xs font-semibold text-white transition shadow-xs cursor-pointer"
+                    >
+                      <Plus className="w-4 h-4" />
+                      Add Business
+                    </button>
+                  </div>
+                </div>
+
+                {/* Search & Filters */}
+                <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
+                  <div className="relative md:col-span-6">
+                    <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={masterSearch}
+                      onChange={(e) => setMasterSearch(e.target.value)}
+                      placeholder="Search Business Name, Plate No., Sticker, FSIC, OR, o Barangay..."
+                      className="w-full pl-9 pr-9 py-2.5 text-sm rounded-xl border border-slate-300 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-900/20 focus:border-blue-900 transition"
+                    />
+                    {masterSearch && (
+                      <button
+                        type="button"
+                        onClick={() => setMasterSearch('')}
+                        className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
+                        aria-label="Clear search"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
                     )}
                   </div>
 
-                  <input
-                    type="text"
-                    required
-                    autoComplete="off"
-                    placeholder="Type name or plate no. (e.g., All ALFAMART)"
-                    value={negBusinessName}
-                    onFocus={() => setShowSuggestions(true)}
-                    onChange={(e) => {
-                      setNegBusinessName(e.target.value);
-                      setShowSuggestions(true);
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Escape') setShowSuggestions(false);
-                    }}
-                    className="w-full px-3 py-2.5 bg-slate-50 border border-slate-300 rounded-lg text-sm focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-800"
-                  />
-
-                  {/* Autocomplete Dropdown */}
-                  {showSuggestions && autocompleteSuggestions.length > 0 && (
-                    <div className="absolute z-30 left-0 right-0 mt-1 bg-white border border-slate-200 rounded-xl shadow-lg max-h-60 overflow-y-auto divide-y divide-slate-100">
-                      <div className="px-3 py-1.5 bg-slate-50 text-[10px] font-bold uppercase tracking-wider text-slate-500">
-                        Masterlist Suggestions (Click to auto-fill)
-                      </div>
-                      {autocompleteSuggestions.map((biz, idx) => (
-                        <button
-                          key={`${biz.business_name}-${biz.plate_no}-${idx}`}
-                          type="button"
-                          onMouseDown={(e) => e.preventDefault()}
-                          onClick={() => handleSelectSuggestion(biz)}
-                          className="w-full text-left px-3 py-2 hover:bg-blue-50 transition cursor-pointer"
-                        >
-                          <div className="text-xs font-semibold text-slate-900 truncate">
-                            {biz.business_name}
-                          </div>
-                          <div className="text-[11px] text-slate-500 flex items-center gap-2">
-                            <span className="font-mono text-blue-800">
-                              Plate: {biz.plate_no}
-                            </span>
-                            {biz.barangay && <span>• {biz.barangay}</span>}
-                          </div>
-                        </button>
+                  <div className="md:col-span-3">
+                    <select
+                      value={barangayFilter}
+                      onChange={(e) => setBarangayFilter(e.target.value)}
+                      className="w-full px-3 py-2.5 text-sm rounded-xl border border-slate-300 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-900/20 focus:border-blue-900"
+                    >
+                      <option value="ALL">All Barangays</option>
+                      {barangayOptions.map((brgy) => (
+                        <option key={brgy} value={brgy}>
+                          {brgy}
+                        </option>
                       ))}
-                    </div>
-                  )}
-
-                  {/* Soft Cross-Check Indicator Badge */}
-                  {currentMatchInfo && !isLoadingMasterlist && (
-                    <div className="mt-2 space-y-1.5">
-                      {currentMatchInfo.type === 'matched' && (
-                        <div className="flex items-start gap-2 p-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs leading-snug">
-                          <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-                          <div>
-                            <span className="font-bold">Matched in Masterlist</span>
-                            {currentMatchInfo.matches.length === 1 ? (
-                              <span className="block text-[11px] text-emerald-800 mt-0.5">
-                                Plate: <span className="font-mono">{currentMatchInfo.matches[0].plate_no}</span>
-                                {currentMatchInfo.matches[0].barangay
-                                  ? ` • ${currentMatchInfo.matches[0].barangay}`
-                                  : ''}
-                              </span>
-                            ) : (
-                              <span className="block text-[11px] text-emerald-800 mt-0.5">
-                                Matches {currentMatchInfo.matches.length} entries in the 2026 Masterlist.
-                              </span>
-                            )}
-                          </div>
-                        </div>
-                      )}
-
-                      {currentMatchInfo.type === 'blanket' && (
-                        <div
-                          className={`flex items-start gap-2 p-2.5 rounded-lg border text-xs leading-snug ${
-                            currentMatchInfo.matches.length > 0
-                              ? 'bg-indigo-50 border-indigo-200 text-indigo-900'
-                              : 'bg-amber-50 border-amber-200 text-amber-900'
-                          }`}
-                        >
-                          <Layers className="w-4 h-4 shrink-0 mt-0.5" />
-                          <div>
-                            <span className="font-bold">
-                              Blanket Rule •{' '}
-                              {currentMatchInfo.matches.length > 0
-                                ? `Matches ${currentMatchInfo.matches.length} branch(es) in Masterlist`
-                                : 'No matching branches yet in Masterlist'}
-                            </span>
-                            <span className="block text-[11px] opacity-85 mt-0.5">
-                              Automatically flags matching &ldquo;{currentMatchInfo.brand.toUpperCase()}&rdquo; businesses on verification.
-                            </span>
-                          </div>
-                        </div>
-                      )}
-
-                      {currentMatchInfo.type === 'unlisted' && (
-                        <div className="flex items-start gap-2 p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-xs leading-snug">
-                          <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-                          <div>
-                            <span className="font-bold">Not found in 2026 Masterlist</span>
-                            <span className="block text-[11px] text-amber-800 mt-0.5">
-                              Will still save as Unlisted / Watchlist. Double-check spelling if this business is registered.
-                            </span>
-                          </div>
-                        </div>
-                      )}
-
-                      {/* Duplicate Active Hold Warning */}
-                      {existingActiveDuplicates.length > 0 && (
-                        <div className="flex items-start gap-2 p-2.5 rounded-lg bg-orange-50 border border-orange-200 text-orange-900 text-xs leading-snug">
-                          <AlertCircle className="w-4 h-4 text-orange-600 shrink-0 mt-0.5" />
-                          <div>
-                            <span className="font-bold">
-                              Already has {existingActiveDuplicates.length} active hold(s) in {department}
-                            </span>
-                            <span className="block text-[11px] text-orange-800 mt-0.5 truncate">
-                              Existing: &ldquo;{existingActiveDuplicates[0].remarks}&rdquo;
-                            </span>
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold uppercase text-slate-600 mb-1">
-                    Owner Name (Optional)
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="e.g., Ruben C. Tan"
-                    value={negOwnerName}
-                    onChange={(e) => setNegOwnerName(e.target.value)}
-                    className="w-full px-3 py-2.5 bg-slate-50 border border-slate-300 rounded-lg text-sm focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-800"
-                  />
-                </div>
-
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs font-bold uppercase text-slate-600 mb-1">
-                      Barangay
-                    </label>
-                    <input
-                      type="text"
-                      placeholder="e.g., Sta. Cruz"
-                      value={negBarangay}
-                      onChange={(e) => setNegBarangay(e.target.value)}
-                      className="w-full px-3 py-2.5 bg-slate-50 border border-slate-300 rounded-lg text-sm focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-800"
-                    />
+                    </select>
                   </div>
 
-                  <div>
-                    <label className="block text-xs font-bold uppercase text-slate-600 mb-1">
-                      Status
-                    </label>
-                    <input
-                      type="text"
-                      placeholder="Pending / Closed"
-                      value={negStatus}
-                      onChange={(e) => setNegStatus(e.target.value)}
-                      className="w-full px-3 py-2.5 bg-slate-50 border border-slate-300 rounded-lg text-sm focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-800"
-                    />
+                  <div className="md:col-span-3">
+                    <select
+                      value={statusFilter}
+                      onChange={(e) => setStatusFilter(e.target.value)}
+                      className="w-full px-3 py-2.5 text-sm rounded-xl border border-slate-300 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-900/20 focus:border-blue-900"
+                    >
+                      <option value="ALL">All Statuses</option>
+                      {statusOptions.map((st) => (
+                        <option key={st} value={st}>
+                          {st}
+                        </option>
+                      ))}
+                    </select>
                   </div>
                 </div>
+              </div>
 
+              {/* Masterlist Table */}
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm text-left border-collapse">
+                  <thead className="bg-slate-100 text-slate-600 text-xs uppercase tracking-wider border-b border-slate-200">
+                    <tr>
+                      <th className="px-4 py-3 font-semibold">Business Name</th>
+                      <th className="px-4 py-3 font-semibold whitespace-nowrap">Plate No.</th>
+                      <th className="px-4 py-3 font-semibold">Barangay</th>
+                      <th className="px-4 py-3 font-semibold whitespace-nowrap">Sticker / FSIC / OR</th>
+                      <th className="px-4 py-3 font-semibold whitespace-nowrap">Status / Issued</th>
+                      <th className="px-4 py-3 font-semibold text-right whitespace-nowrap">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {paginatedBusinesses.length === 0 ? (
+                      <tr>
+                        <td colSpan={6} className="px-4 py-12 text-center text-slate-500">
+                          Walang nahanap na business record sa kasalukuyang search o filter.
+                        </td>
+                      </tr>
+                    ) : (
+                      paginatedBusinesses.map((row) => {
+                        const key = getBusinessKey(row);
+                        const holds = holdsByBusinessKey.get(key) || [];
+                        return (
+                          <tr key={key} className="hover:bg-blue-50/30 transition">
+                            <td className="px-4 py-3 min-w-[230px]">
+                              <div className="font-semibold text-slate-900">
+                                {row.business_name}
+                              </div>
+                              {holds.length > 0 && (
+                                <div className="mt-1 flex flex-wrap gap-1">
+                                  {holds.map((dept) => (
+                                    <span
+                                      key={dept}
+                                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-700 border border-rose-200"
+                                    >
+                                      <AlertTriangle className="w-2.5 h-2.5" />
+                                      HOLD: {dept}
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
+                            </td>
+
+                            <td className="px-4 py-3 font-mono text-xs font-semibold text-blue-900 whitespace-nowrap">
+                              {row.plate_no || '—'}
+                            </td>
+
+                            <td className="px-4 py-3 text-xs text-slate-700 whitespace-nowrap">
+                              {row.barangay || '—'}
+                            </td>
+
+                            <td className="px-4 py-3 text-[11px] text-slate-600 space-y-0.5 whitespace-nowrap">
+                              <div>
+                                <span className="text-slate-400">Sticker:</span>{' '}
+                                <span className="font-medium text-slate-800">
+                                  {row.sticker_no || '—'}
+                                </span>
+                              </div>
+                              <div>
+                                <span className="text-slate-400">FSIC:</span>{' '}
+                                <span className="font-medium text-slate-800">
+                                  {row.fsic_no || '—'}
+                                </span>
+                              </div>
+                              <div>
+                                <span className="text-slate-400">OR:</span>{' '}
+                                <span className="font-medium text-slate-800">
+                                  {row.or_no || '—'}
+                                </span>
+                              </div>
+                            </td>
+
+                            <td className="px-4 py-3 whitespace-nowrap">
+                              <span
+                                className={`inline-flex px-2 py-0.5 rounded-full text-[11px] font-semibold ${
+                                  String(row.status || '').toUpperCase().includes('NEW')
+                                    ? 'bg-sky-100 text-sky-800'
+                                    : 'bg-emerald-100 text-emerald-800'
+                                }`}
+                              >
+                                {row.status || 'RENEWED'}
+                              </span>
+                              <div className="text-[11px] text-slate-500 mt-1">
+                                {formatDateValue(row.date_issued) || 'No date'}
+                              </div>
+                            </td>
+
+                            <td className="px-4 py-3 text-right whitespace-nowrap">
+                              <div className="inline-flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => openEditBusinessModal(row)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-blue-50 hover:border-blue-300 text-xs font-medium text-slate-700 hover:text-blue-900 transition cursor-pointer"
+                                  title="Edit record"
+                                >
+                                  <Pencil className="w-3.5 h-3.5" />
+                                  Edit
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => requestDeleteBusiness(row)}
+                                  className="inline-flex items-center justify-center p-1.5 rounded-lg border border-slate-200 bg-white hover:bg-rose-50 hover:border-rose-200 text-slate-500 hover:text-rose-700 transition cursor-pointer"
+                                  title="Delete record"
+                                  aria-label={`Delete ${row.business_name}`}
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+
+              {/* Pagination Footer */}
+              <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 text-xs text-slate-600">
                 <div>
-                  <label className="block text-xs font-bold uppercase text-slate-600 mb-1">
-                    Findings / Remarks <span className="text-red-600">*</span>
-                  </label>
-                  <textarea
-                    rows="3"
-                    required
-                    placeholder="e.g., Expired DP, PCO / Non-Payment of FSI Fee / No health card"
-                    value={negRemarks}
-                    onChange={(e) => setNegRemarks(e.target.value)}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-800"
-                  />
+                  {filteredBusinesses.length > 0 ? (
+                    <>
+                      Showing{' '}
+                      <strong>{((safePage - 1) * PAGE_SIZE + 1).toLocaleString()}</strong>–
+                      <strong>
+                        {Math.min(
+                          safePage * PAGE_SIZE,
+                          filteredBusinesses.length
+                        ).toLocaleString()}
+                      </strong>{' '}
+                      of <strong>{filteredBusinesses.length.toLocaleString()}</strong> records
+                    </>
+                  ) : (
+                    '0 records'
+                  )}
                 </div>
 
-                {negFeedback && (
-                  <p className="text-xs font-semibold text-blue-900 bg-blue-50 p-2.5 rounded-lg border border-blue-200 leading-relaxed">
-                    {negFeedback}
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                    disabled={safePage <= 1}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 disabled:opacity-40 cursor-pointer"
+                  >
+                    <ChevronLeft className="w-3.5 h-3.5" />
+                    Prev
+                  </button>
+                  <span className="font-semibold text-slate-800 px-2">
+                    Page {safePage} of {totalPages}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                    disabled={safePage >= totalPages}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 disabled:opacity-40 cursor-pointer"
+                  >
+                    Next
+                    <ChevronRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        ) : (
+          /* ======================= TAB 2: NEGATIVE LIST ======================= */
+          <div className="space-y-5">
+            {/* Smart Encoder Card */}
+            <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-5 space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                <div>
+                  <h2 className="text-lg font-bold text-slate-900">
+                    Encode Negative List Hold
+                  </h2>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Connected sa {businesses.length.toLocaleString()} Masterlist records para sa auto-fill at soft cross-checking. Pwede ring mag-encode ng blanket rule (hal. <span className="font-mono">All ALFAMART</span>) o unlisted business.
                   </p>
+                </div>
+
+                <div>
+                  <input
+                    ref={negFileRef}
+                    type="file"
+                    accept=".xlsx,.xls,.csv"
+                    onChange={handleNegativeUpload}
+                    className="hidden"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => negFileRef.current?.click()}
+                    disabled={isUploadingNegative}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 transition disabled:opacity-60 cursor-pointer"
+                  >
+                    {isUploadingNegative ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Upload className="w-3.5 h-3.5" />
+                    )}
+                    Bulk Upload (.xlsx/.csv)
+                  </button>
+                </div>
+              </div>
+
+              <form onSubmit={handleAddNegativeRecord} className="space-y-4">
+                <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
+                  <div className="md:col-span-3">
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Department *
+                    </label>
+                    <select
+                      value={negativeForm.department}
+                      onChange={(e) =>
+                        setNegativeForm((prev) => ({ ...prev, department: e.target.value }))
+                      }
+                      className="w-full px-3 py-2.5 text-sm rounded-xl border border-slate-300 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-900/20 focus:border-blue-900"
+                    >
+                      {DEPARTMENTS.map((dept) => (
+                        <option key={dept} value={dept}>
+                          {dept}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="md:col-span-5 relative">
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Business Name / Blanket Rule *
+                    </label>
+                    <input
+                      type="text"
+                      value={negativeForm.business_name}
+                      onFocus={() => setShowSuggestions(true)}
+                      onBlur={() => setTimeout(() => setShowSuggestions(false), 120)}
+                      onChange={(e) => {
+                        setNegativeForm((prev) => ({
+                          ...prev,
+                          business_name: e.target.value,
+                        }));
+                        setShowSuggestions(true);
+                      }}
+                      placeholder="Type to search Masterlist or enter rule (e.g. All ALFAMART)"
+                      className="w-full px-3 py-2.5 text-sm rounded-xl border border-slate-300 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-900/20 focus:border-blue-900"
+                    />
+
+                    {/* Autocomplete Suggestions */}
+                    {showSuggestions && autocompleteSuggestions.length > 0 && (
+                      <div className="absolute z-20 left-0 right-0 mt-1 bg-white border border-slate-200 rounded-xl shadow-lg max-h-60 overflow-y-auto">
+                        {autocompleteSuggestions.map((biz) => (
+                          <button
+                            key={getBusinessKey(biz)}
+                            type="button"
+                            onMouseDown={(e) => {
+                              e.preventDefault();
+                              handleSelectSuggestion(biz);
+                            }}
+                            className="w-full px-3.5 py-2.5 text-left hover:bg-blue-50 border-b last:border-b-0 border-slate-100 transition cursor-pointer"
+                          >
+                            <div className="text-sm font-semibold text-slate-900">
+                              {biz.business_name}
+                            </div>
+                            <div className="text-[11px] text-slate-500">
+                              Plate: <span className="font-mono">{biz.plate_no || '—'}</span>
+                              {biz.barangay ? ` • Brgy. ${biz.barangay}` : ''}
+                            </div>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="md:col-span-4">
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Barangay (Optional)
+                    </label>
+                    <input
+                      type="text"
+                      value={negativeForm.barangay}
+                      onChange={(e) =>
+                        setNegativeForm((prev) => ({ ...prev, barangay: e.target.value }))
+                      }
+                      placeholder="Auto-filled from Masterlist or type manually"
+                      className="w-full px-3 py-2.5 text-sm rounded-xl border border-slate-300 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-900/20 focus:border-blue-900"
+                    />
+                  </div>
+                </div>
+
+                {/* Soft Cross-Check Badges */}
+                {crossCheckInfo && (
+                  <div className="flex flex-wrap gap-2 text-xs">
+                    {crossCheckInfo.isBlanket ? (
+                      <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-indigo-50 text-indigo-800 border border-indigo-200 font-medium">
+                        <Info className="w-3.5 h-3.5" />
+                        Blanket Rule — matches {crossCheckInfo.matchCount} Masterlist record(s)
+                      </span>
+                    ) : crossCheckInfo.exactMatch ? (
+                      <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 font-medium">
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        Matched in Masterlist ({crossCheckInfo.matchCount})
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-50 text-amber-800 border border-amber-200 font-medium">
+                        <AlertTriangle className="w-3.5 h-3.5" />
+                        Unlisted in Masterlist (pwede pa ring i-save)
+                      </span>
+                    )}
+
+                    {crossCheckInfo.sameDeptDuplicate && (
+                      <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-rose-50 text-rose-800 border border-rose-200 font-semibold">
+                        <AlertTriangle className="w-3.5 h-3.5" />
+                        Warning: May active {negativeForm.department} hold na ito
+                      </span>
+                    )}
+
+                    {crossCheckInfo.otherDeptDuplicates.length > 0 && (
+                      <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-orange-50 text-orange-800 border border-orange-200 font-medium">
+                        May active hold din sa: {crossCheckInfo.otherDeptDuplicates.join(', ')}
+                      </span>
+                    )}
+                  </div>
                 )}
 
-                <button
-                  type="submit"
-                  disabled={isSavingNeg}
-                  className="w-full py-2.5 px-4 bg-blue-900 hover:bg-blue-800 text-white text-sm font-semibold rounded-lg flex items-center justify-center gap-2 transition cursor-pointer"
-                >
-                  <PlusCircle className="w-4 h-4" />
-                  <span>{isSavingNeg ? 'Saving...' : 'Save to Negative List'}</span>
-                </button>
+                <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-end">
+                  <div className="md:col-span-4">
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Owner Name (Optional)
+                    </label>
+                    <input
+                      type="text"
+                      value={negativeForm.owner_name}
+                      onChange={(e) =>
+                        setNegativeForm((prev) => ({ ...prev, owner_name: e.target.value }))
+                      }
+                      placeholder="Registered owner / representative"
+                      className="w-full px-3 py-2.5 text-sm rounded-xl border border-slate-300 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-900/20 focus:border-blue-900"
+                    />
+                  </div>
+
+                  <div className="md:col-span-5">
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Remarks / Deficiency
+                    </label>
+                    <input
+                      type="text"
+                      value={negativeForm.remarks}
+                      onChange={(e) =>
+                        setNegativeForm((prev) => ({ ...prev, remarks: e.target.value }))
+                      }
+                      placeholder="e.g. Pending sanitary inspection, lacking FSIC"
+                      className="w-full px-3 py-2.5 text-sm rounded-xl border border-slate-300 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-900/20 focus:border-blue-900"
+                    />
+                  </div>
+
+                  <div className="md:col-span-3">
+                    <button
+                      type="submit"
+                      disabled={isSavingNegative}
+                      className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-blue-900 hover:bg-blue-800 text-sm font-semibold text-white transition disabled:opacity-60 cursor-pointer"
+                    >
+                      {isSavingNegative ? (
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                      ) : (
+                        <Plus className="w-4 h-4" />
+                      )}
+                      Add to Negative List
+                    </button>
+                  </div>
+                </div>
               </form>
             </div>
 
-            {/* Encoded Negative List Table */}
-            <div className="lg:col-span-2 bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden flex flex-col">
-              <div className="px-5 py-4 bg-slate-100 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <h3 className="font-bold text-slate-900 text-sm">
-                  Negative List Records ({filteredNegativeRecords.length})
-                </h3>
-
-                <div className="flex items-center gap-2">
-                  <select
-                    value={filterOffice}
-                    onChange={(e) => setFilterOffice(e.target.value)}
-                    className="px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-semibold text-slate-700"
-                  >
-                    <option value="ALL">All Offices</option>
-                    <option value="MENRO">MENRO</option>
-                    <option value="MHO">MHO</option>
-                    <option value="OME">OME</option>
-                    <option value="BFP">BFP</option>
-                  </select>
-
+            {/* Negative List Records Table */}
+            <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+              <div className="p-5 border-b border-slate-200 grid grid-cols-1 md:grid-cols-12 gap-3">
+                <div className="relative md:col-span-6">
+                  <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                   <input
                     type="text"
-                    placeholder="Search business or remarks..."
-                    value={searchNegQuery}
-                    onChange={(e) => setSearchNegQuery(e.target.value)}
-                    className="px-3 py-1.5 bg-white border border-slate-300 rounded-lg text-xs w-44 sm:w-52"
+                    value={negSearch}
+                    onChange={(e) => setNegSearch(e.target.value)}
+                    placeholder="Search Negative List by business, owner, barangay, or remarks..."
+                    className="w-full pl-9 pr-3 py-2.5 text-sm rounded-xl border border-slate-300 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-900/20 focus:border-blue-900"
                   />
+                </div>
+                <div className="md:col-span-3">
+                  <select
+                    value={negDeptFilter}
+                    onChange={(e) => setNegDeptFilter(e.target.value)}
+                    className="w-full px-3 py-2.5 text-sm rounded-xl border border-slate-300 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-900/20 focus:border-blue-900"
+                  >
+                    <option value="ALL">All Departments</option>
+                    {DEPARTMENTS.map((dept) => (
+                      <option key={dept} value={dept}>
+                        {dept}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="md:col-span-3">
+                  <select
+                    value={negStatusFilter}
+                    onChange={(e) => setNegStatusFilter(e.target.value)}
+                    className="w-full px-3 py-2.5 text-sm rounded-xl border border-slate-300 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-900/20 focus:border-blue-900"
+                  >
+                    <option value="ACTIVE">Active Holds Only</option>
+                    <option value="RESOLVED">Cleared / Resolved Only</option>
+                    <option value="ALL">All Records</option>
+                  </select>
                 </div>
               </div>
 
               <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse text-xs sm:text-sm">
-                  <thead>
-                    <tr className="bg-slate-50 border-b border-slate-200 text-slate-700 font-bold">
-                      <th className="py-3 px-4">Office</th>
-                      <th className="py-3 px-4">Business / Establishment</th>
-                      <th className="py-3 px-4">Findings / Remarks</th>
-                      <th className="py-3 px-4 text-right">Actions</th>
+                <table className="w-full text-sm text-left border-collapse">
+                  <thead className="bg-slate-100 text-slate-600 text-xs uppercase tracking-wider border-b border-slate-200">
+                    <tr>
+                      <th className="px-4 py-3 font-semibold">Department</th>
+                      <th className="px-4 py-3 font-semibold">Business / Rule</th>
+                      <th className="px-4 py-3 font-semibold">Owner / Brgy</th>
+                      <th className="px-4 py-3 font-semibold">Remarks</th>
+                      <th className="px-4 py-3 font-semibold">Status</th>
+                      <th className="px-4 py-3 font-semibold text-right">Actions</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-200">
-                    {filteredNegativeRecords.length === 0 ? (
+                  <tbody className="divide-y divide-slate-100">
+                    {filteredNegativeList.length === 0 ? (
                       <tr>
-                        <td colSpan="4" className="py-8 text-center text-slate-400">
-                          No matching negative list entries found.
+                        <td colSpan={6} className="px-4 py-12 text-center text-slate-500">
+                          Walang Negative List entries sa kasalukuyang filter.
                         </td>
                       </tr>
                     ) : (
-                      filteredNegativeRecords.map((item) => {
-                        const rowMatch = !isLoadingMasterlist
-                          ? getMasterMatchInfo(item.business_name, item.owner_name)
-                          : null;
-
+                      filteredNegativeList.map((row, idx) => {
+                        const resolved = isRecordResolved(row);
                         return (
                           <tr
-                            key={item.id}
-                            className={
-                              item.is_resolved ? 'bg-slate-50/70 opacity-60' : 'hover:bg-slate-50'
-                            }
+                            key={row.id ?? `${row.department}-${row.business_name}-${idx}`}
+                            className={`hover:bg-slate-50/80 transition ${
+                              resolved ? 'opacity-75' : ''
+                            }`}
                           >
-                            <td className="py-3 px-4 font-bold text-blue-900 align-top">
-                              {item.department}
-                              {item.is_resolved && (
-                                <span className="block text-[10px] font-semibold text-emerald-700">
-                                  CLEARED
+                            <td className="px-4 py-3 whitespace-nowrap">
+                              <span className="inline-flex px-2.5 py-1 rounded-lg text-[11px] font-bold bg-blue-100 text-blue-900">
+                                {row.department}
+                              </span>
+                            </td>
+                            <td className="px-4 py-3 font-semibold text-slate-900">
+                              {row.business_name}
+                              {isBlanketEntry(row.business_name) && (
+                                <span className="ml-2 px-1.5 py-0.5 text-[10px] font-semibold rounded bg-indigo-100 text-indigo-800">
+                                  BLANKET
                                 </span>
                               )}
                             </td>
-                            <td className="py-3 px-4 align-top">
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                <span className="font-semibold text-slate-900">
-                                  {item.business_name}
+                            <td className="px-4 py-3 text-xs text-slate-600">
+                              <div>{row.owner_name || '—'}</div>
+                              <div className="text-slate-400">{row.barangay || ''}</div>
+                            </td>
+                            <td className="px-4 py-3 text-xs text-slate-700 max-w-xs">
+                              {row.remarks || '—'}
+                            </td>
+                            <td className="px-4 py-3 whitespace-nowrap">
+                              {resolved ? (
+                                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-100 text-emerald-800">
+                                  <Check className="w-3 h-3" />
+                                  Cleared
                                 </span>
-                                {rowMatch?.type === 'blanket' && (
-                                  <span
-                                    className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold bg-indigo-100 text-indigo-800"
-                                    title={`Blanket rule matching ${rowMatch.matches.length} business(es) in Masterlist`}
-                                  >
-                                    ALL ({rowMatch.matches.length})
-                                  </span>
-                                )}
-                                {rowMatch?.type === 'unlisted' && (
-                                  <span
-                                    className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-100 text-amber-800"
-                                    title="Not found in current 2026 Masterlist — check spelling or unregistered"
-                                  >
-                                    UNLISTED
-                                  </span>
-                                )}
-                              </div>
-                              {item.owner_name && (
-                                <div className="text-xs text-slate-500">
-                                  Owner: {item.owner_name}
-                                </div>
-                              )}
-                              {item.barangay && (
-                                <div className="text-[11px] text-slate-400">{item.barangay}</div>
+                              ) : (
+                                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-rose-100 text-rose-800">
+                                  <AlertTriangle className="w-3 h-3" />
+                                  Active Hold
+                                </span>
                               )}
                             </td>
-                            <td className="py-3 px-4 text-red-800 align-top">{item.remarks}</td>
-                            <td className="py-3 px-4 text-right align-top whitespace-nowrap">
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setConfirmAction({
-                                    type: item.is_resolved ? 'reopen' : 'clear',
-                                    item
-                                  })
-                                }
-                                className={`p-1.5 rounded transition cursor-pointer mr-1 ${
-                                  item.is_resolved
-                                    ? 'text-amber-600 hover:bg-amber-50'
-                                    : 'text-emerald-600 hover:bg-emerald-50'
-                                }`}
-                                title={
-                                  item.is_resolved ? 'Reopen Negative Hold' : 'Mark as Cleared'
-                                }
-                              >
-                                {item.is_resolved ? (
-                                  <RotateCcw className="w-4 h-4" />
+                            <td className="px-4 py-3 text-right whitespace-nowrap">
+                              <div className="inline-flex items-center gap-1.5">
+                                {resolved ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => requestReopenNegative(row)}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 text-xs font-medium text-amber-900 transition cursor-pointer"
+                                  >
+                                    <RotateCcw className="w-3.5 h-3.5" />
+                                    Reopen
+                                  </button>
                                 ) : (
-                                  <Check className="w-4 h-4" />
+                                  <button
+                                    type="button"
+                                    onClick={() => requestResolveNegative(row)}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-xs font-medium text-emerald-900 transition cursor-pointer"
+                                  >
+                                    <CheckCircle2 className="w-3.5 h-3.5" />
+                                    Clear
+                                  </button>
                                 )}
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setConfirmAction({ type: 'delete', item })}
-                                className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded transition cursor-pointer"
-                                title="Delete Record"
-                              >
-                                <Trash2 className="w-4 h-4" />
-                              </button>
+                                <button
+                                  type="button"
+                                  onClick={() => requestDeleteNegative(row)}
+                                  className="inline-flex items-center justify-center p-1.5 rounded-lg border border-slate-200 bg-white hover:bg-rose-50 hover:border-rose-200 text-slate-500 hover:text-rose-700 transition cursor-pointer"
+                                  title="Delete entry"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
                             </td>
                           </tr>
                         );
@@ -1264,107 +1875,260 @@ export default function AdminPortal({ onExitAdmin }) {
             </div>
           </div>
         )}
-      </main>
+      </div>
 
-      {/* CONFIRMATION MODAL */}
-      {confirmAction && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="animate-page-enter bg-white rounded-2xl shadow-xl border border-slate-200 max-w-md w-full overflow-hidden">
-            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
-              <div className="flex items-center gap-2.5">
-                <div
-                  className={`p-2 rounded-lg ${
-                    confirmAction.type === 'delete'
-                      ? 'bg-red-100 text-red-700'
-                      : confirmAction.type === 'clear'
-                      ? 'bg-emerald-100 text-emerald-700'
-                      : 'bg-amber-100 text-amber-700'
-                  }`}
-                >
-                  {confirmAction.type === 'delete' ? (
-                    <Trash2 className="w-5 h-5" />
-                  ) : confirmAction.type === 'clear' ? (
-                    <CheckCircle2 className="w-5 h-5" />
-                  ) : (
-                    <RotateCcw className="w-5 h-5" />
-                  )}
-                </div>
-                <h3 className="font-bold text-slate-900 text-base">
-                  {confirmAction.type === 'delete'
-                    ? 'Delete Negative Record?'
-                    : confirmAction.type === 'clear'
-                    ? 'Mark Record as Cleared?'
-                    : 'Reopen Negative Hold?'}
+      {/* ======================= ADD / EDIT BUSINESS MODAL ======================= */}
+      {businessModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs">
+          <div className="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-2xl max-h-[90vh] overflow-y-auto">
+            <div className="px-6 py-4 bg-blue-950 text-white flex items-center justify-between rounded-t-2xl">
+              <div>
+                <h3 className="text-base font-bold">
+                  {editingBusiness ? 'Edit Business Record' : 'Add New Business to Masterlist'}
                 </h3>
+                <p className="text-xs text-blue-200 mt-0.5">
+                  Direktang masa-save sa Supabase Masterlist table.
+                </p>
               </div>
-
               <button
                 type="button"
-                disabled={isProcessingAction}
-                onClick={() => setConfirmAction(null)}
-                className="p-1 text-slate-400 hover:text-slate-600 rounded-lg cursor-pointer"
+                onClick={() => setBusinessModalOpen(false)}
+                className="p-1 rounded-lg hover:bg-blue-900 text-blue-200 hover:text-white transition cursor-pointer"
+                aria-label="Close modal"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <div className="p-5 space-y-3 text-sm text-slate-600">
-              <p>
-                {confirmAction.type === 'delete'
-                  ? 'Are you sure you want to permanently delete this entry? This action cannot be undone.'
-                  : confirmAction.type === 'clear'
-                  ? 'Confirm that this business has complied with the department requirement. It will no longer appear as on-hold on the public verification portal.'
-                  : 'This will put the business back on active hold on the public verification portal.'}
-              </p>
+            <form onSubmit={handleSaveBusiness} className="p-6 space-y-4">
+              {businessFormError && (
+                <div className="flex items-start gap-2 rounded-xl bg-rose-50 border border-rose-200 px-3.5 py-2.5 text-xs text-rose-800">
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
+                  <span>{businessFormError}</span>
+                </div>
+              )}
 
-              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs space-y-1">
-                <div>
-                  <span className="font-bold text-slate-700">Office:</span>{' '}
-                  <span className="font-bold text-blue-900">{confirmAction.item.department}</span>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Registered Business Name <span className="text-rose-600">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={businessForm.business_name}
+                    onChange={(e) =>
+                      setBusinessForm((prev) => ({
+                        ...prev,
+                        business_name: e.target.value,
+                      }))
+                    }
+                    placeholder="e.g. JOMARI APARTMENT"
+                    className="w-full px-3 py-2.5 text-sm rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-900/20 focus:border-blue-900"
+                  />
                 </div>
+
                 <div>
-                  <span className="font-bold text-slate-700">Business:</span>{' '}
-                  <span className="font-semibold text-slate-900">
-                    {confirmAction.item.business_name}
-                  </span>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Business Plate No. <span className="text-rose-600">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={businessForm.plate_no}
+                    onChange={(e) =>
+                      setBusinessForm((prev) => ({ ...prev, plate_no: e.target.value }))
+                    }
+                    placeholder="e.g. 26-1"
+                    className="w-full px-3 py-2.5 text-sm font-mono rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-900/20 focus:border-blue-900"
+                  />
                 </div>
+
                 <div>
-                  <span className="font-bold text-slate-700">Remarks:</span>{' '}
-                  <span className="text-red-800">{confirmAction.item.remarks}</span>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Barangay
+                  </label>
+                  <input
+                    type="text"
+                    value={businessForm.barangay}
+                    onChange={(e) =>
+                      setBusinessForm((prev) => ({ ...prev, barangay: e.target.value }))
+                    }
+                    placeholder="e.g. SAN ROQUE"
+                    list="angat-barangays"
+                    className="w-full px-3 py-2.5 text-sm rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-900/20 focus:border-blue-900"
+                  />
+                  <datalist id="angat-barangays">
+                    {barangayOptions.map((brgy) => (
+                      <option key={brgy} value={brgy} />
+                    ))}
+                  </datalist>
                 </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Permit Status
+                  </label>
+                  <input
+                    type="text"
+                    value={businessForm.status}
+                    onChange={(e) =>
+                      setBusinessForm((prev) => ({ ...prev, status: e.target.value }))
+                    }
+                    placeholder="e.g. RENEWED / NEW"
+                    list="bplo-statuses"
+                    className="w-full px-3 py-2.5 text-sm rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-900/20 focus:border-blue-900"
+                  />
+                  <datalist id="bplo-statuses">
+                    <option value="RENEWED" />
+                    <option value="NEW" />
+                    <option value="PENDING" />
+                    <option value="RETIRED" />
+                  </datalist>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Date Issued
+                  </label>
+                  <input
+                    type="date"
+                    value={businessForm.date_issued}
+                    onChange={(e) =>
+                      setBusinessForm((prev) => ({
+                        ...prev,
+                        date_issued: e.target.value,
+                      }))
+                    }
+                    className="w-full px-3 py-2.5 text-sm rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-900/20 focus:border-blue-900"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Sticker No.
+                  </label>
+                  <input
+                    type="text"
+                    value={businessForm.sticker_no}
+                    onChange={(e) =>
+                      setBusinessForm((prev) => ({
+                        ...prev,
+                        sticker_no: e.target.value,
+                      }))
+                    }
+                    placeholder="Optional"
+                    className="w-full px-3 py-2.5 text-sm rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-900/20 focus:border-blue-900"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    FSIC No.
+                  </label>
+                  <input
+                    type="text"
+                    value={businessForm.fsic_no}
+                    onChange={(e) =>
+                      setBusinessForm((prev) => ({ ...prev, fsic_no: e.target.value }))
+                    }
+                    placeholder="Optional"
+                    className="w-full px-3 py-2.5 text-sm rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-900/20 focus:border-blue-900"
+                  />
+                </div>
+
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    OR No.
+                  </label>
+                  <input
+                    type="text"
+                    value={businessForm.or_no}
+                    onChange={(e) =>
+                      setBusinessForm((prev) => ({ ...prev, or_no: e.target.value }))
+                    }
+                    placeholder="Official Receipt number (optional)"
+                    className="w-full px-3 py-2.5 text-sm rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-900/20 focus:border-blue-900"
+                  />
+                </div>
+              </div>
+
+              <div className="pt-3 border-t border-slate-100 flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setBusinessModalOpen(false)}
+                  disabled={isSavingBusiness}
+                  className="px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-sm font-medium text-slate-700 transition cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSavingBusiness}
+                  className="inline-flex items-center gap-2 px-5 py-2 rounded-xl bg-blue-900 hover:bg-blue-800 text-sm font-semibold text-white transition disabled:opacity-60 cursor-pointer"
+                >
+                  {isSavingBusiness && <Loader2 className="w-4 h-4 animate-spin" />}
+                  {editingBusiness ? 'Save Changes' : 'Add Business'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ======================= CONFIRMATION MODAL ======================= */}
+      {confirmModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs">
+          <div className="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-md p-6 space-y-4">
+            <div className="flex items-start gap-3">
+              <div
+                className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 ${
+                  confirmModal.variant === 'success'
+                    ? 'bg-emerald-100 text-emerald-700'
+                    : confirmModal.variant === 'warning'
+                    ? 'bg-amber-100 text-amber-700'
+                    : 'bg-rose-100 text-rose-700'
+                }`}
+              >
+                {confirmModal.variant === 'success' ? (
+                  <CheckCircle2 className="w-5 h-5" />
+                ) : (
+                  <AlertTriangle className="w-5 h-5" />
+                )}
+              </div>
+              <div>
+                <h3 className="text-base font-bold text-slate-900">
+                  {confirmModal.title}
+                </h3>
+                <p className="text-sm text-slate-600 mt-1 leading-relaxed">
+                  {confirmModal.description}
+                </p>
               </div>
             </div>
 
-            <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-2.5">
+            <div className="flex items-center justify-end gap-2 pt-2">
               <button
                 type="button"
-                disabled={isProcessingAction}
-                onClick={() => setConfirmAction(null)}
-                className="px-4 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 text-xs sm:text-sm font-semibold transition cursor-pointer"
+                onClick={() => setConfirmModal(null)}
+                disabled={isConfirmLoading}
+                className="px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-sm font-medium text-slate-700 transition cursor-pointer"
               >
                 Cancel
               </button>
-
               <button
                 type="button"
-                disabled={isProcessingAction}
-                onClick={executeConfirmedAction}
-                className={`px-4 py-2 rounded-lg text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 shadow-sm transition cursor-pointer ${
-                  confirmAction.type === 'delete'
-                    ? 'bg-red-600 hover:bg-red-700'
-                    : confirmAction.type === 'clear'
+                onClick={executeConfirmModal}
+                disabled={isConfirmLoading}
+                className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold text-white transition disabled:opacity-60 cursor-pointer ${
+                  confirmModal.variant === 'success'
                     ? 'bg-emerald-600 hover:bg-emerald-700'
-                    : 'bg-amber-600 hover:bg-amber-700'
+                    : confirmModal.variant === 'warning'
+                    ? 'bg-amber-600 hover:bg-amber-700'
+                    : 'bg-rose-600 hover:bg-rose-700'
                 }`}
               >
-                {isProcessingAction && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                <span>
-                  {confirmAction.type === 'delete'
-                    ? 'Yes, Delete Record'
-                    : confirmAction.type === 'clear'
-                    ? 'Yes, Mark Cleared'
-                    : 'Yes, Reopen Hold'}
-                </span>
+                {isConfirmLoading && <Loader2 className="w-4 h-4 animate-spin" />}
+                {confirmModal.confirmLabel || 'Confirm'}
               </button>
             </div>
           </div>
