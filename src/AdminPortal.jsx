@@ -143,13 +143,13 @@ function formatDateValue(value) {
 function getFriendlyError(err, context = 'record') {
   if (!err) return `Failed to process ${context}.`;
   if (err.code === '23505') {
-    return 'May kaparehong Business Name at Plate No. na sa Masterlist.';
+    return 'A business with the same Business Name and Plate No. already exists in the Masterlist.';
   }
   if (err.code === '42501') {
-    return 'Permission denied (RLS policy). I-check ang GRANT at RLS policies para sa authenticated role sa Supabase.';
+    return 'Permission denied (RLS policy). Please check GRANT and RLS policies for the authenticated role in Supabase.';
   }
   if (err.code === '22P02') {
-    return 'Invalid format (hal. Date Issued). Siguraduhing valid ang date o iwanang blangko.';
+    return 'Invalid input format (e.g., Date Issued). Please provide a valid date or leave it blank.';
   }
   return err.message || `Unexpected error while processing ${context}.`;
 }
@@ -223,6 +223,7 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
   const [businessForm, setBusinessForm] = useState(EMPTY_BUSINESS_FORM);
   const [businessFormError, setBusinessFormError] = useState('');
   const [isSavingBusiness, setIsSavingBusiness] = useState(false);
+  const [showBarangayDropdown, setShowBarangayDropdown] = useState(false);
 
   // Negative List controls
   const [negativeForm, setNegativeForm] = useState(EMPTY_NEGATIVE_FORM);
@@ -246,7 +247,7 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
     setNotice({ type, text });
   }, []);
 
-  // Auto-dismiss success notices
+  // Auto-dismiss success/warning notices
   useEffect(() => {
     if (!notice || notice.type === 'error') return;
     const timer = setTimeout(() => setNotice(null), 5000);
@@ -528,6 +529,7 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
     setEditingBusiness(null);
     setBusinessForm(EMPTY_BUSINESS_FORM);
     setBusinessFormError('');
+    setShowBarangayDropdown(false);
     setBusinessModalOpen(true);
   };
 
@@ -544,6 +546,7 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
       date_issued: formatDateValue(row.date_issued),
     });
     setBusinessFormError('');
+    setShowBarangayDropdown(false);
     setBusinessModalOpen(true);
   };
 
@@ -563,7 +566,7 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
     };
 
     if (!payload.business_name || !payload.plate_no) {
-      setBusinessFormError('Required ang Business Name at Business Plate No.');
+      setBusinessFormError('Business Name and Business Plate No. are required.');
       return;
     }
 
@@ -583,7 +586,7 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
         if (error) throw error;
         if (!data || data.length === 0) {
           throw new Error(
-            'Walang na-update na record. I-check kung may UPDATE RLS policy ang authenticated role sa businesses table.'
+            'No record was updated. Please check the UPDATE RLS policy for the businesses table in Supabase.'
           );
         }
 
@@ -594,7 +597,10 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
             prev.map((item) => (getBusinessKey(item) === targetKey ? updatedRow : item))
           )
         );
-        showNotice('success', `Na-update na ang "${updatedRow.business_name}" (${updatedRow.plate_no}).`);
+        showNotice(
+          'success',
+          `Successfully updated "${updatedRow.business_name}" (Plate No. ${updatedRow.plate_no}).`
+        );
       } else {
         const { data, error } = await supabase
           .from('businesses')
@@ -604,13 +610,16 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
         if (error) throw error;
         if (!data || data.length === 0) {
           throw new Error(
-            'Hindi na-save ang record. I-check kung may INSERT RLS policy ang authenticated role sa businesses table.'
+            'Failed to save record. Please check the INSERT RLS policy for the businesses table in Supabase.'
           );
         }
 
         const insertedRow = data[0];
         setBusinesses((prev) => sortBusinesses([...prev, insertedRow]));
-        showNotice('success', `Naidagdag na sa Masterlist ang "${insertedRow.business_name}".`);
+        showNotice(
+          'success',
+          `Successfully added "${insertedRow.business_name}" to the Masterlist.`
+        );
       }
 
       setBusinessModalOpen(false);
@@ -627,7 +636,7 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
   const requestDeleteBusiness = (row) => {
     setConfirmModal({
       title: 'Delete Business Record?',
-      description: `Sigurado ka bang gusto mong burahin ang "${row.business_name}" (Plate No: ${row.plate_no || 'N/A'}) sa Masterlist? Hindi na ito maibabalik.`,
+      description: `Are you sure you want to delete "${row.business_name}" (Plate No: ${row.plate_no || 'N/A'}) from the Masterlist? This action cannot be undone.`,
       confirmLabel: 'Yes, Delete Record',
       variant: 'danger',
       onConfirm: async () => {
@@ -644,13 +653,13 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
         if (error) throw error;
         if (!data || data.length === 0) {
           throw new Error(
-            'Walang naburang record. I-check kung may DELETE RLS policy ang authenticated role sa businesses table.'
+            'No record was deleted. Please check the DELETE RLS policy for the businesses table in Supabase.'
           );
         }
 
         const targetKey = getBusinessKey(row);
         setBusinesses((prev) => prev.filter((item) => getBusinessKey(item) !== targetKey));
-        showNotice('success', `Nabura na ang "${row.business_name}" sa Masterlist.`);
+        showNotice('success', `Successfully deleted "${row.business_name}" from the Masterlist.`);
       },
     });
   };
@@ -672,10 +681,9 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
       const rawRows = XLSX.utils.sheet_to_json(firstSheet, { defval: '' });
 
       if (!rawRows.length) {
-        throw new Error('Walang laman ang napiling Excel/CSV file.');
+        throw new Error('The selected Excel/CSV file is empty.');
       }
 
-      // Deduplicate by business_name + plate_no inside the file to avoid Postgres 21000 conflict errors
       const dedupeMap = new Map();
       let skipped = 0;
 
@@ -733,7 +741,7 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
       const cleanRows = Array.from(dedupeMap.values());
       if (!cleanRows.length) {
         throw new Error(
-          'Walang valid rows na nakita. Siguraduhing may columns para sa Business Name at Plate No.'
+          'No valid rows found. Please ensure the file has Business Name and Plate No. columns.'
         );
       }
 
@@ -754,7 +762,7 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
       });
       showNotice(
         'success',
-        `Na-sync ang ${cleanRows.length.toLocaleString()} records mula sa "${file.name}".`
+        `Successfully synced ${cleanRows.length.toLocaleString()} records from "${file.name}".`
       );
     } catch (err) {
       console.error('Masterlist import error:', err);
@@ -798,7 +806,7 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
     e.preventDefault();
     const businessName = negativeForm.business_name.trim();
     if (!businessName) {
-      showNotice('warning', 'Maglagay ng Business Name o Blanket Rule (hal. All ALFAMART).');
+      showNotice('warning', 'Please enter a Business Name or Blanket Rule (e.g., All ALFAMART).');
       return;
     }
 
@@ -822,7 +830,7 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
       if (error) throw error;
       if (!data || data.length === 0) {
         throw new Error(
-          'Hindi na-save ang record. I-check ang INSERT RLS policy ng negative_list table.'
+          'Failed to save record. Please check the INSERT RLS policy for the negative_list table.'
         );
       }
 
@@ -831,7 +839,10 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
         ...EMPTY_NEGATIVE_FORM,
         department: prev.department,
       }));
-      showNotice('success', `Na-encode na ang hold para sa "${businessName}" (${payload.department}).`);
+      showNotice(
+        'success',
+        `Added Negative List hold for "${businessName}" (${payload.department}).`
+      );
     } catch (err) {
       console.error('Add negative record error:', err);
       showNotice('error', getFriendlyError(err, 'Negative List record'));
@@ -893,7 +904,7 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
       });
 
       if (!cleanRows.length) {
-        throw new Error('Walang valid rows sa Negative List file.');
+        throw new Error('No valid rows found in the Negative List file.');
       }
 
       for (let i = 0; i < cleanRows.length; i += UPSERT_BATCH_SIZE) {
@@ -903,7 +914,7 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
       }
 
       await loadAllData({ silent: true });
-      showNotice('success', `Na-upload ang ${cleanRows.length} Negative List entries.`);
+      showNotice('success', `Successfully uploaded ${cleanRows.length} Negative List entries.`);
     } catch (err) {
       console.error('Negative bulk upload error:', err);
       showNotice('error', getFriendlyError(err, 'Negative List upload'));
@@ -915,7 +926,7 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
   const requestResolveNegative = (row) => {
     setConfirmModal({
       title: 'Clear / Resolve Hold?',
-      description: `Markahan bilang cleared/resolved ang hold ng "${row.business_name}" mula sa ${row.department}? Hindi na ito lalabas bilang active blocker sa public checker.`,
+      description: `Mark the hold for "${row.business_name}" from ${row.department} as cleared/resolved? It will no longer appear as an active blocker on the public verification portal.`,
       confirmLabel: 'Mark as Cleared',
       variant: 'success',
       onConfirm: async () => {
@@ -927,11 +938,11 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
 
         if (error) throw error;
         if (!data || data.length === 0) {
-          throw new Error('Walang na-update. I-check ang UPDATE RLS policy sa negative_list.');
+          throw new Error('No record was updated. Please check the UPDATE RLS policy for negative_list.');
         }
 
         setNegativeList((prev) => prev.map((item) => (item.id === row.id ? data[0] : item)));
-        showNotice('success', `Cleared na ang "${row.business_name}" (${row.department}).`);
+        showNotice('success', `Cleared hold for "${row.business_name}" (${row.department}).`);
       },
     });
   };
@@ -939,7 +950,7 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
   const requestReopenNegative = (row) => {
     setConfirmModal({
       title: 'Reopen Hold Record?',
-      description: `Ibalik sa ACTIVE hold status ang "${row.business_name}" (${row.department})? Muli itong magfa-flag sa public verification portal.`,
+      description: `Restore "${row.business_name}" (${row.department}) to ACTIVE hold status? It will once again be flagged on the public verification portal.`,
       confirmLabel: 'Reopen Hold',
       variant: 'warning',
       onConfirm: async () => {
@@ -951,11 +962,11 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
 
         if (error) throw error;
         if (!data || data.length === 0) {
-          throw new Error('Walang na-update. I-check ang UPDATE RLS policy sa negative_list.');
+          throw new Error('No record was updated. Please check the UPDATE RLS policy for negative_list.');
         }
 
         setNegativeList((prev) => prev.map((item) => (item.id === row.id ? data[0] : item)));
-        showNotice('success', `Na-reopen na ang active hold para sa "${row.business_name}".`);
+        showNotice('success', `Reopened active hold for "${row.business_name}".`);
       },
     });
   };
@@ -963,7 +974,7 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
   const requestDeleteNegative = (row) => {
     setConfirmModal({
       title: 'Permanently Delete Hold?',
-      description: `Sigurado ka bang gusto mong permanenteng burahin ang ${row.department} entry para sa "${row.business_name}"?`,
+      description: `Are you sure you want to permanently delete the ${row.department} entry for "${row.business_name}"?`,
       confirmLabel: 'Yes, Delete Permanently',
       variant: 'danger',
       onConfirm: async () => {
@@ -975,11 +986,11 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
 
         if (error) throw error;
         if (!data || data.length === 0) {
-          throw new Error('Walang nabura. I-check ang DELETE RLS policy sa negative_list.');
+          throw new Error('No record was deleted. Please check the DELETE RLS policy for negative_list.');
         }
 
         setNegativeList((prev) => prev.filter((item) => item.id !== row.id));
-        showNotice('success', `Nabura na ang Negative List entry para sa "${row.business_name}".`);
+        showNotice('success', `Deleted Negative List entry for "${row.business_name}".`);
       },
     });
   };
@@ -1001,20 +1012,59 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
 
   const handleLogout = async () => {
     try {
+      await supabase.auth.signOut();
       if (onLogout) {
         await onLogout();
       } else {
-        await supabase.auth.signOut();
+        window.location.hash = '';
+        window.location.reload();
       }
     } catch (err) {
       console.error('Logout error:', err);
+      showNotice('error', 'Failed to sign out. Please try again.');
     }
   };
+
+  const filteredBarangayOptions = useMemo(() => {
+    const q = businessForm.barangay.trim().toLowerCase();
+    if (!q) return barangayOptions;
+    return barangayOptions.filter((brgy) => brgy.toLowerCase().includes(q));
+  }, [barangayOptions, businessForm.barangay]);
 
   // -------------------- Render --------------------
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 pb-14">
+      {/* Floating Toast Notification (Visible anywhere on scroll) */}
+      {notice && (
+        <div
+          className={`fixed top-5 right-5 z-50 max-w-md w-[calc(100%-2.5rem)] flex items-start justify-between gap-3 rounded-xl px-4 py-3.5 text-sm font-medium shadow-xl border transition-all ${
+            notice.type === 'success'
+              ? 'bg-emerald-600 border-emerald-700 text-white'
+              : notice.type === 'warning'
+              ? 'bg-amber-500 border-amber-600 text-white'
+              : 'bg-rose-600 border-rose-700 text-white'
+          }`}
+        >
+          <div className="flex items-start gap-2.5">
+            {notice.type === 'success' ? (
+              <CheckCircle2 className="w-5 h-5 mt-0.5 shrink-0 text-white" />
+            ) : (
+              <AlertTriangle className="w-5 h-5 mt-0.5 shrink-0 text-white" />
+            )}
+            <span className="leading-snug">{notice.text}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setNotice(null)}
+            className="text-white/80 hover:text-white cursor-pointer shrink-0"
+            aria-label="Close notification"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
       {/* Admin Top Header */}
       <div className="bg-blue-950 text-white border-b-4 border-amber-500 shadow-sm">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
@@ -1106,40 +1156,6 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
           </div>
         </div>
 
-        {/* Inline Notice Banner */}
-        {notice && (
-          <div
-            className={`flex items-start justify-between gap-3 rounded-xl px-4 py-3 text-sm border ${
-              notice.type === 'success'
-                ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
-                : notice.type === 'warning'
-                ? 'bg-amber-50 border-amber-200 text-amber-900'
-                : 'bg-rose-50 border-rose-200 text-rose-900'
-            }`}
-          >
-            <div className="flex items-start gap-2">
-              {notice.type === 'success' ? (
-                <CheckCircle2 className="w-4 h-4 mt-0.5 shrink-0 text-emerald-600" />
-              ) : (
-                <AlertTriangle
-                  className={`w-4 h-4 mt-0.5 shrink-0 ${
-                    notice.type === 'warning' ? 'text-amber-600' : 'text-rose-600'
-                  }`}
-                />
-              )}
-              <span>{notice.text}</span>
-            </div>
-            <button
-              type="button"
-              onClick={() => setNotice(null)}
-              className="text-slate-500 hover:text-slate-800 cursor-pointer"
-              aria-label="Close message"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-        )}
-
         {/* Navigation Tabs */}
         <div className="flex flex-wrap gap-2 border-b border-slate-200">
           <button
@@ -1199,7 +1215,7 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
                       Bulk Import Masterlist (.xlsx / .csv)
                     </h2>
                     <p className="text-xs text-slate-500">
-                      Para sa malakihang sync/update mula sa Excel file (automatic upsert by Business Name + Plate No.)
+                      Sync or update multiple records from an Excel/CSV file (auto-upsert by Business Name + Plate No.)
                     </p>
                   </div>
                 </div>
@@ -1214,9 +1230,7 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
                 <div className="px-5 pb-5 pt-2 border-t border-slate-100 space-y-3">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-dashed border-blue-300 bg-blue-50/40 p-4">
                     <div className="text-xs text-slate-600 space-y-1">
-                      <p className="font-semibold text-slate-800">
-                        Supported Columns:
-                      </p>
+                      <p className="font-semibold text-slate-800">Supported Columns:</p>
                       <p>
                         <span className="font-mono text-[11px] bg-white px-1.5 py-0.5 rounded border border-slate-200">
                           Business Name
@@ -1281,7 +1295,7 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
                       <span className="font-semibold text-slate-700">
                         {filteredBusinesses.length.toLocaleString()}
                       </span>{' '}
-                      of {businesses.length.toLocaleString()} registered businesses. Pwede nang mag-search, mag-add, at mag-edit direkta rito.
+                      of {businesses.length.toLocaleString()} registered businesses.
                     </p>
                   </div>
 
@@ -1314,7 +1328,7 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
                       type="text"
                       value={masterSearch}
                       onChange={(e) => setMasterSearch(e.target.value)}
-                      placeholder="Search Business Name, Plate No., Sticker, FSIC, OR, o Barangay..."
+                      placeholder="Search Business Name, Plate No., Sticker, FSIC, OR, or Barangay..."
                       className="w-full pl-9 pr-9 py-2.5 text-sm rounded-xl border border-slate-300 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-900/20 focus:border-blue-900 transition"
                     />
                     {masterSearch && (
@@ -1369,16 +1383,22 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
                       <th className="px-4 py-3 font-semibold">Business Name</th>
                       <th className="px-4 py-3 font-semibold whitespace-nowrap">Plate No.</th>
                       <th className="px-4 py-3 font-semibold">Barangay</th>
-                      <th className="px-4 py-3 font-semibold whitespace-nowrap">Sticker / FSIC / OR</th>
-                      <th className="px-4 py-3 font-semibold whitespace-nowrap">Status / Issued</th>
-                      <th className="px-4 py-3 font-semibold text-right whitespace-nowrap">Actions</th>
+                      <th className="px-4 py-3 font-semibold whitespace-nowrap">
+                        Sticker / FSIC / OR
+                      </th>
+                      <th className="px-4 py-3 font-semibold whitespace-nowrap">
+                        Status / Issued
+                      </th>
+                      <th className="px-4 py-3 font-semibold text-right whitespace-nowrap">
+                        Actions
+                      </th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
                     {paginatedBusinesses.length === 0 ? (
                       <tr>
                         <td colSpan={6} className="px-4 py-12 text-center text-slate-500">
-                          Walang nahanap na business record sa kasalukuyang search o filter.
+                          No business records found matching your search or filter.
                         </td>
                       </tr>
                     ) : (
@@ -1537,7 +1557,7 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
                     Encode Negative List Hold
                   </h2>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    Connected sa {businesses.length.toLocaleString()} Masterlist records para sa auto-fill at soft cross-checking. Pwede ring mag-encode ng blanket rule (hal. <span className="font-mono">All ALFAMART</span>) o unlisted business.
+                    Connected to {businesses.length.toLocaleString()} Masterlist records for auto-fill and soft cross-checking. Blanket rules (e.g., <span className="font-mono">All ALFAMART</span>) and unlisted entries are supported.
                   </p>
                 </div>
 
@@ -1664,20 +1684,20 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
                     ) : (
                       <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-50 text-amber-800 border border-amber-200 font-medium">
                         <AlertTriangle className="w-3.5 h-3.5" />
-                        Unlisted in Masterlist (pwede pa ring i-save)
+                        Unlisted in Masterlist (can still be saved)
                       </span>
                     )}
 
                     {crossCheckInfo.sameDeptDuplicate && (
                       <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-rose-50 text-rose-800 border border-rose-200 font-semibold">
                         <AlertTriangle className="w-3.5 h-3.5" />
-                        Warning: May active {negativeForm.department} hold na ito
+                        Warning: Already has an active {negativeForm.department} hold
                       </span>
                     )}
 
                     {crossCheckInfo.otherDeptDuplicates.length > 0 && (
                       <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-orange-50 text-orange-800 border border-orange-200 font-medium">
-                        May active hold din sa: {crossCheckInfo.otherDeptDuplicates.join(', ')}
+                        Also has active hold in: {crossCheckInfo.otherDeptDuplicates.join(', ')}
                       </span>
                     )}
                   </div>
@@ -1788,7 +1808,7 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
                     {filteredNegativeList.length === 0 ? (
                       <tr>
                         <td colSpan={6} className="px-4 py-12 text-center text-slate-500">
-                          Walang Negative List entries sa kasalukuyang filter.
+                          No Negative List entries found for the current filter.
                         </td>
                       </tr>
                     ) : (
@@ -1887,7 +1907,7 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
                   {editingBusiness ? 'Edit Business Record' : 'Add New Business to Masterlist'}
                 </h3>
                 <p className="text-xs text-blue-200 mt-0.5">
-                  Direktang masa-save sa Supabase Masterlist table.
+                  Changes will be saved directly to the Supabase Masterlist table.
                 </p>
               </div>
               <button
@@ -1924,7 +1944,7 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
                       }))
                     }
                     placeholder="e.g. JOMARI APARTMENT"
-                    className="w-full px-3 py-2.5 text-sm rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-900/20 focus:border-blue-900"
+                    className="w-full px-3 py-2.5 text-sm rounded-xl border border-slate-300 bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-900/20 focus:border-blue-900"
                   />
                 </div>
 
@@ -1940,51 +1960,82 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
                       setBusinessForm((prev) => ({ ...prev, plate_no: e.target.value }))
                     }
                     placeholder="e.g. 26-1"
-                    className="w-full px-3 py-2.5 text-sm font-mono rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-900/20 focus:border-blue-900"
+                    className="w-full px-3 py-2.5 text-sm font-mono rounded-xl border border-slate-300 bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-900/20 focus:border-blue-900"
                   />
                 </div>
 
-                <div>
+                {/* Custom Styled Barangay Dropdown */}
+                <div className="relative">
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
                     Barangay
                   </label>
-                  <input
-                    type="text"
-                    value={businessForm.barangay}
-                    onChange={(e) =>
-                      setBusinessForm((prev) => ({ ...prev, barangay: e.target.value }))
-                    }
-                    placeholder="e.g. SAN ROQUE"
-                    list="angat-barangays"
-                    className="w-full px-3 py-2.5 text-sm rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-900/20 focus:border-blue-900"
-                  />
-                  <datalist id="angat-barangays">
-                    {barangayOptions.map((brgy) => (
-                      <option key={brgy} value={brgy} />
-                    ))}
-                  </datalist>
+                  <div className="relative">
+                    <input
+                      type="text"
+                      value={businessForm.barangay}
+                      onFocus={() => setShowBarangayDropdown(true)}
+                      onBlur={() => setTimeout(() => setShowBarangayDropdown(false), 150)}
+                      onChange={(e) => {
+                        setBusinessForm((prev) => ({ ...prev, barangay: e.target.value }));
+                        setShowBarangayDropdown(true);
+                      }}
+                      placeholder="Select or type barangay"
+                      className="w-full px-3 pr-9 py-2.5 text-sm rounded-xl border border-slate-300 bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-900/20 focus:border-blue-900"
+                    />
+                    <ChevronDown className="w-4 h-4 text-slate-400 pointer-events-none absolute right-3 top-1/2 -translate-y-1/2" />
+                  </div>
+
+                  {showBarangayDropdown && (
+                    <div className="absolute z-30 left-0 right-0 mt-1.5 bg-white border border-slate-200 rounded-xl shadow-lg max-h-52 overflow-y-auto divide-y divide-slate-100">
+                      {filteredBarangayOptions.map((brgy) => {
+                        const isSelected =
+                          brgy.toUpperCase() === businessForm.barangay.trim().toUpperCase();
+                        return (
+                          <button
+                            key={brgy}
+                            type="button"
+                            onMouseDown={(e) => {
+                              e.preventDefault();
+                              setBusinessForm((prev) => ({ ...prev, barangay: brgy }));
+                              setShowBarangayDropdown(false);
+                            }}
+                            className={`w-full px-3.5 py-2.5 text-left text-sm flex items-center justify-between transition cursor-pointer ${
+                              isSelected
+                                ? 'bg-blue-50 text-blue-900 font-semibold'
+                                : 'text-slate-700 hover:bg-slate-50'
+                            }`}
+                          >
+                            <span>{brgy}</span>
+                            {isSelected && <Check className="w-4 h-4 text-blue-900" />}
+                          </button>
+                        );
+                      })}
+
+                      {filteredBarangayOptions.length === 0 && (
+                        <div className="px-3.5 py-2.5 text-xs text-slate-500">
+                          No matching barangay. Keep typing to add a new one.
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
 
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
                     Permit Status
                   </label>
-                  <input
-                    type="text"
+                  <select
                     value={businessForm.status}
                     onChange={(e) =>
                       setBusinessForm((prev) => ({ ...prev, status: e.target.value }))
                     }
-                    placeholder="e.g. RENEWED / NEW"
-                    list="bplo-statuses"
-                    className="w-full px-3 py-2.5 text-sm rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-900/20 focus:border-blue-900"
-                  />
-                  <datalist id="bplo-statuses">
-                    <option value="RENEWED" />
-                    <option value="NEW" />
-                    <option value="PENDING" />
-                    <option value="RETIRED" />
-                  </datalist>
+                    className="w-full px-3 py-2.5 text-sm rounded-xl border border-slate-300 bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-900/20 focus:border-blue-900"
+                  >
+                    <option value="RENEWED">RENEWED</option>
+                    <option value="NEW">NEW</option>
+                    <option value="PENDING">PENDING</option>
+                    <option value="RETIRED">RETIRED</option>
+                  </select>
                 </div>
 
                 <div>
@@ -2000,7 +2051,7 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
                         date_issued: e.target.value,
                       }))
                     }
-                    className="w-full px-3 py-2.5 text-sm rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-900/20 focus:border-blue-900"
+                    className="w-full px-3 py-2.5 text-sm rounded-xl border border-slate-300 bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-900/20 focus:border-blue-900"
                   />
                 </div>
 
@@ -2018,7 +2069,7 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
                       }))
                     }
                     placeholder="Optional"
-                    className="w-full px-3 py-2.5 text-sm rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-900/20 focus:border-blue-900"
+                    className="w-full px-3 py-2.5 text-sm rounded-xl border border-slate-300 bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-900/20 focus:border-blue-900"
                   />
                 </div>
 
@@ -2033,7 +2084,7 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
                       setBusinessForm((prev) => ({ ...prev, fsic_no: e.target.value }))
                     }
                     placeholder="Optional"
-                    className="w-full px-3 py-2.5 text-sm rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-900/20 focus:border-blue-900"
+                    className="w-full px-3 py-2.5 text-sm rounded-xl border border-slate-300 bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-900/20 focus:border-blue-900"
                   />
                 </div>
 
@@ -2048,7 +2099,7 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
                       setBusinessForm((prev) => ({ ...prev, or_no: e.target.value }))
                     }
                     placeholder="Official Receipt number (optional)"
-                    className="w-full px-3 py-2.5 text-sm rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-900/20 focus:border-blue-900"
+                    className="w-full px-3 py-2.5 text-sm rounded-xl border border-slate-300 bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-900/20 focus:border-blue-900"
                   />
                 </div>
               </div>
