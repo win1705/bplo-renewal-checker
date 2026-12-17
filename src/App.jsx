@@ -16,6 +16,17 @@ import {
 import { supabase } from './supabaseClient';
 import AdminPortal from './AdminPortal';
 
+// Auto-pad business plate number to 4 digits (e.g., "26-1" -> "26-0001")
+const formatPlateNo = (value) => {
+  const clean = String(value || '').trim().toUpperCase();
+  const match = clean.match(/^(\d{2})-(\d{1,3})$/);
+  if (match) {
+    return `${match[1]}-${match[2].padStart(4, '0')}`;
+  }
+  return clean;
+};
+
+
 const OFFICES = [
   { code: 'MENRO', name: 'Municipal Environment & Natural Resources Office (MENRO)' },
   { code: 'MHO', name: 'Municipal Health Office (MHO)' },

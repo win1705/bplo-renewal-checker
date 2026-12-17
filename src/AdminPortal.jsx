@@ -27,6 +27,16 @@ import {
 } from 'lucide-react';
 import { supabase } from './supabaseClient';
 
+// Auto-pad business plate number to 4 digits (e.g., "26-1" -> "26-0001")
+const formatPlateNo = (value) => {
+  const clean = String(value || '').trim().toUpperCase();
+  const match = clean.match(/^(\d{2})-(\d{1,3})$/);
+  if (match) {
+    return `${match[1]}-${match[2].padStart(4, '0')}`;
+  }
+  return clean;
+};
+
 const DEPARTMENTS = ['MENRO', 'MHO', 'OME', 'BFP'];
 const DEFAULT_PERMIT_STATUSES = ['RENEWED', 'NEW', 'PENDING', 'RETIRED'];
 const PAGE_SIZE = 25;
