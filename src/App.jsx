@@ -401,7 +401,7 @@ export default function App() {
             </div>
 
             <form onSubmit={handleSearch} className="space-y-4">
-              <div>
+                            <div>
                 <label
                   htmlFor="businessName"
                   className="block text-sm font-semibold text-slate-700 mb-1.5"
@@ -413,11 +413,15 @@ export default function App() {
                   type="text"
                   required
                   autoComplete="off"
-                  placeholder="e.g., JOMARI APARTMENT"
+                  placeholder="Enter registered business name"
                   value={businessNameInput}
                   onChange={(e) => setBusinessNameInput(e.target.value)}
                   className="w-full px-3.5 py-3 sm:py-2.5 bg-slate-50 border border-slate-300 rounded-lg text-base sm:text-sm text-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-700 focus:border-blue-700 transition"
                 />
+                <p className="text-[11px] sm:text-xs text-slate-500 mt-1.5">
+                  Please enter the exact Registered Business Name and Plate No. printed on your
+                  latest Mayor&apos;s Permit.
+                </p>
               </div>
 
               <div>
@@ -432,7 +436,7 @@ export default function App() {
                   type="text"
                   required
                   autoComplete="off"
-                  placeholder="e.g., 26-1"
+                  placeholder="Enter business plate number"
                   value={plateNoInput}
                   onChange={(e) => setPlateNoInput(e.target.value)}
                   className="w-full px-3.5 py-3 sm:py-2.5 bg-slate-50 border border-slate-300 rounded-lg text-base sm:text-sm text-slate-900 uppercase placeholder:normal-case focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-700 focus:border-blue-700 transition"

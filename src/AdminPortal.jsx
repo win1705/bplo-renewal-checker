@@ -2018,40 +2018,47 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
               )}
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div className="sm:col-span-2">
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Registered Business Name <span className="text-rose-600">*</span>
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={businessForm.business_name}
-                    onChange={(e) =>
-                      setBusinessForm((prev) => ({
-                        ...prev,
-                        business_name: e.target.value,
-                      }))
-                    }
-                    placeholder="e.g. JOMARI APARTMENT"
-                    className="w-full px-3 py-2.5 text-sm rounded-xl border border-slate-300 bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-900/20 focus:border-blue-900"
-                  />
-                </div>
+                              <div>
+                <label
+                  htmlFor="businessName"
+                  className="block text-sm font-semibold text-slate-700 mb-1.5"
+                >
+                  Registered Business Name <span className="text-red-600">*</span>
+                </label>
+                <input
+                  id="businessName"
+                  type="text"
+                  required
+                  autoComplete="off"
+                  placeholder="Enter registered business name"
+                  value={businessNameInput}
+                  onChange={(e) => setBusinessNameInput(e.target.value)}
+                  className="w-full px-3.5 py-3 sm:py-2.5 bg-slate-50 border border-slate-300 rounded-lg text-base sm:text-sm text-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-700 focus:border-blue-700 transition"
+                />
+                <p className="text-[11px] sm:text-xs text-slate-500 mt-1.5">
+                  Please enter the exact Registered Business Name and Plate No. printed on your
+                  latest Mayor&apos;s Permit.
+                </p>
+              </div>
 
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Business Plate No. <span className="text-rose-600">*</span>
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={businessForm.plate_no}
-                    onChange={(e) =>
-                      setBusinessForm((prev) => ({ ...prev, plate_no: e.target.value }))
-                    }
-                    placeholder="e.g. 26-1"
-                    className="w-full px-3 py-2.5 text-sm font-mono rounded-xl border border-slate-300 bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-900/20 focus:border-blue-900"
-                  />
-                </div>
+              <div>
+                <label
+                  htmlFor="plateNo"
+                  className="block text-sm font-semibold text-slate-700 mb-1.5"
+                >
+                  Business Plate No. <span className="text-red-600">*</span>
+                </label>
+                <input
+                  id="plateNo"
+                  type="text"
+                  required
+                  autoComplete="off"
+                  placeholder="Enter business plate number"
+                  value={plateNoInput}
+                  onChange={(e) => setPlateNoInput(e.target.value)}
+                  className="w-full px-3.5 py-3 sm:py-2.5 bg-slate-50 border border-slate-300 rounded-lg text-base sm:text-sm text-slate-900 uppercase placeholder:normal-case focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-700 focus:border-blue-700 transition"
+                />
+              </div>
 
                 {/* Custom Styled Barangay Dropdown */}
                 <div className="relative">
