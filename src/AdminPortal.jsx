@@ -886,23 +886,43 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
   };
 
   const handleExportMasterlist = () => {
-    const exportRows = filteredBusinesses.map((b) => ({
-      'Business Name': b.business_name || '',
-      'Plate No.': b.plate_no || '',
-      Barangay: b.barangay || '',
-      Status: b.status || '',
-      'Sticker No.': b.sticker_no || '',
-      'FSIC No.': b.fsic_no || '',
-      'OR No.': b.or_no || '',
-      'Date Issued': formatDateValue(b.date_issued) || '',
-    }));
+  const exportRows = filteredBusinesses.map((b) => ({
+    'Business Name': b.business_name || '',
+    'Plate No.': b.plate_no || '',
+    Barangay: b.barangay || '',
+    Status: b.status || '',
+    'Sticker No.': b.sticker_no || '',
+    'FSIC No.': b.fsic_no || '',
+    'OR No.': b.or_no || '',
+    'Date Issued': formatDateValue(b.date_issued) || '',
+  }));
 
-    const ws = XLSX.utils.json_to_sheet(exportRows);
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, 'Masterlist');
-    const stamp = new Date().toISOString().slice(0, 10);
-    XLSX.writeFile(wb, `BPLO_Masterlist_${stamp}.xlsx`);
-  };
+  const safePart = (str) =>
+    String(str || '')
+      .trim()
+      .toUpperCase()
+      .replace(/[^A-Z0-9]+/g, '_')
+      .replace(/^_+|_+$/g, '');
+
+  const nameParts = ['BPLO_MASTERLIST_2026'];
+  if (barangayFilter !== 'ALL') nameParts.push(safePart(barangayFilter));
+  if (statusFilter !== 'ALL') nameParts.push(safePart(statusFilter));
+  if (barangayFilter === 'ALL' && statusFilter === 'ALL') {
+    nameParts.push(new Date().toISOString().slice(0, 10));
+  }
+
+  const fileName = `${nameParts.join('_')}.xlsx`;
+  const ws = XLSX.utils.json_to_sheet(exportRows);
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'Masterlist');
+  XLSX.writeFile(wb, fileName);
+
+  showNotice(
+    'success',
+    `Exported ${exportRows.length.toLocaleString()} record(s) to ${fileName}.`
+  );
+};
+
 
   // -------------------- Negative List CRUD & Bulk Upload --------------------
 
@@ -1449,15 +1469,19 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={handleExportMasterlist}
-                      disabled={filteredBusinesses.length === 0}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 transition disabled:opacity-50 cursor-pointer"
-                    >
-                      <Download className="w-3.5 h-3.5" />
-                      Export .xlsx
-                    </button>
+                      <button
+                        type="button"
+                        onClick={handleExportMasterlist}
+                        disabled={filteredBusinesses.length === 0}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 transition disabled:opacity-50 cursor-pointer"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        {barangayFilter !== 'ALL'
+                          ? `Export ${barangayFilter} (.xlsx)`
+                          : statusFilter !== 'ALL'
+                          ? `Export ${statusFilter} (.xlsx)`
+                          : 'Export .xlsx'}
+                      </button>
                     <button
                       type="button"
                       onClick={openAddBusinessModal}
