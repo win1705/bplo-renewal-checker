@@ -28,6 +28,7 @@ import {
   XCircle,
   Clock,
   History,
+  Printer,
 } from 'lucide-react';
 import { supabase } from './supabaseClient';
 
@@ -1154,6 +1155,8 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
     }
   };
 
+  // -------------------- Export Masterlist (.xlsx) --------------------
+
   const handleExportMasterlist = () => {
     const exportRows = filteredBusinesses.map((b) => ({
       'Business Name': b.business_name || '',
@@ -1190,6 +1193,241 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
       'success',
       `Exported ${exportRows.length.toLocaleString()} record(s) to ${fileName}.`
     );
+  };
+
+  // -------------------- Printable Summary Report --------------------
+
+  const handlePrintSummaryReport = () => {
+    const generatedAt = new Date().toLocaleString('en-US', {
+      month: 'short',
+      day: 'numeric',
+      year: 'numeric',
+      hour: 'numeric',
+      minute: '2-digit',
+      hour12: true,
+    });
+
+    const brgyMap = new Map();
+    businesses.forEach((b) => {
+      const brgy = String(b.barangay || 'UNSPECIFIED').trim().toUpperCase();
+      const s = String(b.status || '').trim().toUpperCase();
+      const entry = brgyMap.get(brgy) || { brgy, total: 0, new: 0, renewal: 0, closed: 0 };
+      entry.total += 1;
+      if (s === 'NEW') entry.new += 1;
+      else if (s === 'RENEWAL' || s === 'RENEWED') entry.renewal += 1;
+      else if (s === 'CLOSED' || s === 'RETIRED') entry.closed += 1;
+      brgyMap.set(brgy, entry);
+    });
+
+    const brgyRows = Array.from(brgyMap.values()).sort((a, b) =>
+      a.brgy.localeCompare(b.brgy)
+    );
+
+    const brgyTableHtml = brgyRows
+      .map(
+        (r) => `
+        <tr>
+          <td>${r.brgy}</td>
+          <td style="text-align:right;font-weight:600;">${r.total.toLocaleString()}</td>
+          <td style="text-align:right;">${r.new.toLocaleString()}</td>
+          <td style="text-align:right;">${r.renewal.toLocaleString()}</td>
+          <td style="text-align:right;">${r.closed.toLocaleString()}</td>
+        </tr>`
+      )
+      .join('');
+
+    const deptRowsHtml = DEPARTMENTS.map(
+      (dept) => `
+      <tr>
+        <td><strong>${dept}</strong> — ${getDepartmentLabel(dept)}</td>
+        <td style="text-align:right;font-weight:600;">${(negDeptCounts[dept] || 0).toLocaleString()}</td>
+      </tr>`
+    ).join('');
+
+    const lastSyncText = lastMasterSync
+      ? `${formatSyncTimestamp(lastMasterSync.timestamp)}${
+          lastMasterSync.fileName ? ` (${lastMasterSync.fileName})` : ''
+        }`
+      : 'No bulk sync recorded yet';
+
+    const html = `
+      <!DOCTYPE html>
+      <html>
+        <head>
+          <meta charset="utf-8" />
+          <title>BPLO Angat 2026 — Summary Report</title>
+          <style>
+            * { box-sizing: border-box; }
+            body {
+              font-family: Arial, Helvetica, sans-serif;
+              color: #0f172a;
+              margin: 24px;
+              font-size: 12px;
+              line-height: 1.4;
+            }
+            .header {
+              border-bottom: 3px solid #172554;
+              padding-bottom: 12px;
+              margin-bottom: 18px;
+            }
+            .header .eyebrow {
+              font-size: 10px;
+              text-transform: uppercase;
+              letter-spacing: 0.08em;
+              color: #b45309;
+              font-weight: 700;
+              margin: 0 0 4px 0;
+            }
+            .header h1 {
+              margin: 0;
+              font-size: 20px;
+              color: #172554;
+            }
+            .meta {
+              margin-top: 6px;
+              font-size: 11px;
+              color: #475569;
+            }
+            .kpi-grid {
+              display: grid;
+              grid-template-columns: repeat(4, 1fr);
+              gap: 10px;
+              margin-bottom: 18px;
+            }
+            .kpi {
+              border: 1px solid #cbd5e1;
+              border-radius: 8px;
+              padding: 10px 12px;
+              background: #f8fafc;
+            }
+            .kpi .label {
+              font-size: 10px;
+              text-transform: uppercase;
+              color: #64748b;
+              font-weight: 700;
+            }
+            .kpi .value {
+              font-size: 22px;
+              font-weight: 700;
+              margin-top: 2px;
+              color: #0f172a;
+            }
+            h2 {
+              font-size: 13px;
+              color: #172554;
+              margin: 18px 0 8px 0;
+              border-left: 3px solid #172554;
+              padding-left: 8px;
+            }
+            table {
+              width: 100%;
+              border-collapse: collapse;
+              font-size: 11px;
+            }
+            th, td {
+              border: 1px solid #cbd5e1;
+              padding: 6px 8px;
+            }
+            th {
+              background: #e2e8f0;
+              text-align: left;
+              font-weight: 700;
+            }
+            .footer {
+              margin-top: 22px;
+              font-size: 10px;
+              color: #64748b;
+              border-top: 1px solid #cbd5e1;
+              padding-top: 8px;
+            }
+            @media print {
+              body { margin: 12mm; }
+              .kpi { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+              th { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+            }
+          </style>
+        </head>
+        <body>
+          <div class="header">
+            <p class="eyebrow">Municipality of Angat, Bulacan • BPLO</p>
+            <h1>2026 Business Permit Masterlist &amp; Negative List Summary</h1>
+            <div class="meta">
+              <strong>Generated:</strong> ${generatedAt} &nbsp;|&nbsp;
+              <strong>Prepared by:</strong> ${adminLabel} &nbsp;|&nbsp;
+              <strong>Last Bulk Import:</strong> ${lastSyncText}
+            </div>
+          </div>
+
+          <div class="kpi-grid">
+            <div class="kpi">
+              <div class="label">Total Records</div>
+              <div class="value">${statusCounts.total.toLocaleString()}</div>
+            </div>
+            <div class="kpi">
+              <div class="label">New</div>
+              <div class="value">${statusCounts.new.toLocaleString()}</div>
+            </div>
+            <div class="kpi">
+              <div class="label">Renewal</div>
+              <div class="value">${statusCounts.renewal.toLocaleString()}</div>
+            </div>
+            <div class="kpi">
+              <div class="label">Closed / Retired</div>
+              <div class="value">${statusCounts.closed.toLocaleString()}</div>
+            </div>
+          </div>
+
+          <h2>Active Negative List Holds by Department (Total: ${negDeptCounts.ALL.toLocaleString()})</h2>
+          <table>
+            <thead>
+              <tr>
+                <th>Department</th>
+                <th style="text-align:right;width:120px;">Active Holds</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${deptRowsHtml}
+            </tbody>
+          </table>
+
+          <h2>Masterlist Breakdown by Barangay</h2>
+          <table>
+            <thead>
+              <tr>
+                <th>Barangay</th>
+                <th style="text-align:right;">Total</th>
+                <th style="text-align:right;">New</th>
+                <th style="text-align:right;">Renewal</th>
+                <th style="text-align:right;">Closed</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${brgyTableHtml}
+            </tbody>
+          </table>
+
+          <div class="footer">
+            BPLO Angat 2026 Admin Management Console — Official Summary Report
+          </div>
+        </body>
+      </html>
+    `;
+
+    const printWin = window.open('', '_blank', 'width=900,height=700');
+    if (!printWin) {
+      showNotice(
+        'warning',
+        'Pop-up blocked. Please allow pop-ups for this site to print the report.'
+      );
+      return;
+    }
+    printWin.document.open();
+    printWin.document.write(html);
+    printWin.document.close();
+    printWin.focus();
+    setTimeout(() => {
+      printWin.print();
+    }, 250);
   };
 
   // -------------------- Negative List CRUD & Bulk Upload --------------------
@@ -1858,6 +2096,15 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
                         : statusFilter !== 'ALL'
                         ? `Export ${statusFilter} (.xlsx)`
                         : 'Export .xlsx'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handlePrintSummaryReport}
+                      disabled={businesses.length === 0}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 transition disabled:opacity-50 cursor-pointer"
+                    >
+                      <Printer className="w-3.5 h-3.5" />
+                      Print Summary
                     </button>
                     <button
                       type="button"
