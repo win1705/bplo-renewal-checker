@@ -335,6 +335,8 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
     }
   });
   const [importLogs, setImportLogs] = useState([]);
+  const [auditLogs, setAuditLogs] = useState([]);
+  const [historyTab, setHistoryTab] = useState('imports'); // 'imports' | 'audit'
   const [showImportLogsModal, setShowImportLogsModal] = useState(false);
   const [importConflictModal, setImportConflictModal] = useState(null);
   const [masterSearch, setMasterSearch] = useState('');
@@ -454,6 +456,43 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
     return data || [];
   }, []);
 
+  const fetchAuditLogs = useCallback(async () => {
+    const { data, error } = await supabase
+      .from('audit_logs')
+      .select('*')
+      .order('created_at', { ascending: false })
+      .limit(100);
+
+    if (error) throw error;
+    return data || [];
+  }, []);
+
+  const logAuditAction = useCallback(
+    async ({ module, action, target_name, details }) => {
+      try {
+        const { data } = await supabase
+          .from('audit_logs')
+          .insert([
+            {
+              module,
+              action,
+              target_name: String(target_name || '').trim() || 'Unknown',
+              details: details || '',
+              performed_by: adminLabel,
+            },
+          ])
+          .select();
+
+        if (data && data.length > 0) {
+          setAuditLogs((prev) => [data[0], ...prev].slice(0, 100));
+        }
+      } catch (err) {
+        console.error('Audit log error:', err);
+      }
+    },
+    [adminLabel]
+  );
+
   const loadAllData = useCallback(
     async ({ silent = false } = {}) => {
       if (silent) {
@@ -463,14 +502,16 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
       }
 
       try {
-        const [bizRows, negRows, logRows] = await Promise.all([
+        const [bizRows, negRows, logRows, auditRows] = await Promise.all([
           fetchAllBusinesses(),
           fetchAllNegativeList(),
           fetchImportLogs(),
+          fetchAuditLogs(),
         ]);
         setBusinesses(sortBusinesses(bizRows));
         setNegativeList(negRows);
         setImportLogs(logRows);
+        setAuditLogs(auditRows);
 
         if (logRows.length > 0) {
           setLastMasterSync({
@@ -487,7 +528,7 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
         setIsRefreshing(false);
       }
     },
-    [fetchAllBusinesses, fetchAllNegativeList, fetchImportLogs, showNotice]
+    [fetchAllBusinesses, fetchAllNegativeList, fetchImportLogs, fetchAuditLogs, showNotice]
   );
 
   useEffect(() => {
@@ -800,6 +841,30 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
             prev.map((item) => (getBusinessKey(item) === targetKey ? updatedRow : item))
           )
         );
+
+        const changes = [];
+        if (
+          String(editingBusiness.status || '').toUpperCase() !==
+          String(updatedRow.status || '').toUpperCase()
+        ) {
+          changes.push(`Status: ${editingBusiness.status || '—'} → ${updatedRow.status}`);
+        }
+        if (String(editingBusiness.plate_no || '') !== String(updatedRow.plate_no || '')) {
+          changes.push(`Plate: ${editingBusiness.plate_no || '—'} → ${updatedRow.plate_no}`);
+        }
+        if (String(editingBusiness.barangay || '') !== String(updatedRow.barangay || '')) {
+          changes.push(`Brgy: ${editingBusiness.barangay || '—'} → ${updatedRow.barangay}`);
+        }
+        await logAuditAction({
+          module: 'MASTERLIST',
+          action: 'UPDATE',
+          target_name: updatedRow.business_name,
+          details:
+            changes.length > 0
+              ? changes.join(' | ')
+              : `Updated record (Plate ${updatedRow.plate_no})`,
+        });
+
         showNotice(
           'success',
           `Successfully updated "${updatedRow.business_name}" (Plate No. ${updatedRow.plate_no}).`
@@ -819,6 +884,14 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
 
         const insertedRow = data[0];
         setBusinesses((prev) => sortBusinesses([...prev, insertedRow]));
+
+        await logAuditAction({
+          module: 'MASTERLIST',
+          action: 'CREATE',
+          target_name: insertedRow.business_name,
+          details: `Added Plate ${insertedRow.plate_no} • Status: ${insertedRow.status}`,
+        });
+
         showNotice(
           'success',
           `Successfully added "${insertedRow.business_name}" to the Masterlist.`
@@ -864,6 +937,14 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
 
         const targetKey = getBusinessKey(row);
         setBusinesses((prev) => prev.filter((item) => getBusinessKey(item) !== targetKey));
+
+        await logAuditAction({
+          module: 'MASTERLIST',
+          action: 'DELETE',
+          target_name: row.business_name,
+          details: `Deleted record (Plate ${row.plate_no || 'N/A'})`,
+        });
+
         showNotice('success', `Successfully deleted "${row.business_name}" from the Masterlist.`);
       },
     });
@@ -1159,6 +1240,14 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
         ...EMPTY_NEGATIVE_FORM,
         department: prev.department,
       }));
+
+      await logAuditAction({
+        module: 'NEGATIVE_LIST',
+        action: 'CREATE',
+        target_name: businessName,
+        details: `${payload.department} Hold${payload.remarks ? ` • Remarks: ${payload.remarks}` : ''}`,
+      });
+
       showNotice(
         'success',
         `Added Negative List hold for "${businessName}" (${payload.department}).`
@@ -1262,6 +1351,14 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
         }
 
         setNegativeList((prev) => prev.map((item) => (item.id === row.id ? data[0] : item)));
+
+        await logAuditAction({
+          module: 'NEGATIVE_LIST',
+          action: 'CLEAR',
+          target_name: row.business_name,
+          details: `Cleared ${row.department} hold`,
+        });
+
         showNotice('success', `Cleared hold for "${row.business_name}" (${row.department}).`);
       },
     });
@@ -1286,6 +1383,14 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
         }
 
         setNegativeList((prev) => prev.map((item) => (item.id === row.id ? data[0] : item)));
+
+        await logAuditAction({
+          module: 'NEGATIVE_LIST',
+          action: 'REOPEN',
+          target_name: row.business_name,
+          details: `Reopened ${row.department} hold`,
+        });
+
         showNotice('success', `Reopened active hold for "${row.business_name}".`);
       },
     });
@@ -1310,6 +1415,14 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
         }
 
         setNegativeList((prev) => prev.filter((item) => item.id !== row.id));
+
+        await logAuditAction({
+          module: 'NEGATIVE_LIST',
+          action: 'DELETE',
+          target_name: row.business_name,
+          details: `Deleted ${row.department} hold entry`,
+        });
+
         showNotice('success', `Deleted Negative List entry for "${row.business_name}".`);
       },
     });
@@ -1727,7 +1840,7 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
                         className="ml-1 inline-flex items-center gap-1 text-blue-900 hover:underline font-semibold cursor-pointer"
                       >
                         <History className="w-3 h-3" />
-                        View History ({importLogs.length})
+                        View History ({importLogs.length + auditLogs.length})
                       </button>
                     </p>
                   </div>
@@ -2769,17 +2882,17 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
         );
       })()}
 
-      {/* ======================= IMPORT HISTORY / LOGS MODAL ======================= */}
+      {/* ======================= SYSTEM HISTORY & AUDIT LOG MODAL ======================= */}
       {showImportLogsModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs">
-          <div className="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-3xl max-h-[85vh] flex flex-col overflow-hidden">
+          <div className="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-4xl max-h-[85vh] flex flex-col overflow-hidden">
             <div className="px-6 py-4 bg-blue-950 text-white flex items-center justify-between shrink-0">
               <div className="flex items-center gap-2.5">
                 <History className="w-5 h-5 text-amber-400" />
                 <div>
-                  <h3 className="text-base font-bold">Bulk Import History</h3>
+                  <h3 className="text-base font-bold">System History &amp; Audit Log</h3>
                   <p className="text-xs text-blue-200">
-                    Latest 50 masterlist sync logs shared across all admin devices
+                    Bulk imports and manual record changes shared across all admin devices
                   </p>
                 </div>
               </div>
@@ -2792,39 +2905,106 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
               </button>
             </div>
 
+            {/* Tabs */}
+            <div className="px-6 pt-3 border-b border-slate-200 flex gap-2 bg-slate-50 shrink-0">
+              <button
+                type="button"
+                onClick={() => setHistoryTab('imports')}
+                className={`px-3.5 py-2 text-xs font-semibold rounded-t-lg border-b-2 transition cursor-pointer ${
+                  historyTab === 'imports'
+                    ? 'border-blue-900 text-blue-900 bg-white'
+                    : 'border-transparent text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Bulk Imports ({importLogs.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setHistoryTab('audit')}
+                className={`px-3.5 py-2 text-xs font-semibold rounded-t-lg border-b-2 transition cursor-pointer ${
+                  historyTab === 'audit'
+                    ? 'border-blue-900 text-blue-900 bg-white'
+                    : 'border-transparent text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Record Audit Log ({auditLogs.length})
+              </button>
+            </div>
+
             <div className="overflow-y-auto overflow-x-auto flex-1 p-4">
-              {importLogs.length === 0 ? (
+              {historyTab === 'imports' ? (
+                importLogs.length === 0 ? (
+                  <div className="py-12 text-center text-sm text-slate-500">
+                    No bulk import logs recorded yet.
+                  </div>
+                ) : (
+                  <table className="w-full text-sm text-left border-collapse">
+                    <thead className="bg-slate-100 text-slate-600 text-xs uppercase tracking-wider border-b border-slate-200">
+                      <tr>
+                        <th className="px-3 py-2.5 font-semibold">Date &amp; Time</th>
+                        <th className="px-3 py-2.5 font-semibold">File Name</th>
+                        <th className="px-3 py-2.5 font-semibold text-right">Synced</th>
+                        <th className="px-3 py-2.5 font-semibold text-right">Skipped</th>
+                        <th className="px-3 py-2.5 font-semibold">Uploaded By</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {importLogs.map((log) => (
+                        <tr key={log.id} className="hover:bg-slate-50">
+                          <td className="px-3 py-2.5 text-xs text-slate-700 whitespace-nowrap">
+                            {formatSyncTimestamp(log.created_at)}
+                          </td>
+                          <td className="px-3 py-2.5 text-xs font-medium text-slate-900">
+                            {log.file_name}
+                          </td>
+                          <td className="px-3 py-2.5 text-xs font-semibold text-emerald-700 text-right tabular-nums">
+                            {log.synced_count.toLocaleString()}
+                          </td>
+                          <td className="px-3 py-2.5 text-xs text-slate-600 text-right tabular-nums">
+                            {log.skipped_count.toLocaleString()}
+                          </td>
+                          <td className="px-3 py-2.5 text-xs text-slate-600 truncate max-w-[180px]">
+                            {log.uploaded_by || 'BPLO Admin'}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )
+              ) : auditLogs.length === 0 ? (
                 <div className="py-12 text-center text-sm text-slate-500">
-                  No bulk import logs recorded yet.
+                  No manual record changes recorded yet.
                 </div>
               ) : (
                 <table className="w-full text-sm text-left border-collapse">
                   <thead className="bg-slate-100 text-slate-600 text-xs uppercase tracking-wider border-b border-slate-200">
                     <tr>
                       <th className="px-3 py-2.5 font-semibold">Date &amp; Time</th>
-                      <th className="px-3 py-2.5 font-semibold">File Name</th>
-                      <th className="px-3 py-2.5 font-semibold text-right">Synced</th>
-                      <th className="px-3 py-2.5 font-semibold text-right">Skipped</th>
-                      <th className="px-3 py-2.5 font-semibold">Uploaded By</th>
+                      <th className="px-3 py-2.5 font-semibold">Action</th>
+                      <th className="px-3 py-2.5 font-semibold">Business / Rule</th>
+                      <th className="px-3 py-2.5 font-semibold">Details</th>
+                      <th className="px-3 py-2.5 font-semibold">By</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {importLogs.map((log) => (
+                    {auditLogs.map((log) => (
                       <tr key={log.id} className="hover:bg-slate-50">
                         <td className="px-3 py-2.5 text-xs text-slate-700 whitespace-nowrap">
                           {formatSyncTimestamp(log.created_at)}
                         </td>
-                        <td className="px-3 py-2.5 text-xs font-medium text-slate-900">
-                          {log.file_name}
+                        <td className="px-3 py-2.5 whitespace-nowrap">
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-blue-900 border border-blue-200">
+                            {log.module === 'NEGATIVE_LIST' ? 'NEG' : 'MASTER'} • {log.action}
+                          </span>
                         </td>
-                        <td className="px-3 py-2.5 text-xs font-semibold text-emerald-700 text-right tabular-nums">
-                          {log.synced_count.toLocaleString()}
+                        <td className="px-3 py-2.5 text-xs font-semibold text-slate-900">
+                          {log.target_name}
                         </td>
-                        <td className="px-3 py-2.5 text-xs text-slate-600 text-right tabular-nums">
-                          {log.skipped_count.toLocaleString()}
+                        <td className="px-3 py-2.5 text-xs text-slate-600">
+                          {log.details || '—'}
                         </td>
-                        <td className="px-3 py-2.5 text-xs text-slate-600 truncate max-w-[180px]">
-                          {log.uploaded_by || 'BPLO Admin'}
+                        <td className="px-3 py-2.5 text-xs text-slate-600 truncate max-w-[150px]">
+                          {log.performed_by || 'BPLO Admin'}
                         </td>
                       </tr>
                     ))}
