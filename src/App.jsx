@@ -26,7 +26,6 @@ const formatPlateNo = (value) => {
   return clean;
 };
 
-
 const OFFICES = [
   { code: 'MENRO', name: 'Municipal Environment & Natural Resources Office (MENRO)' },
   { code: 'MHO', name: 'Municipal Health Office (MHO)' },
@@ -42,6 +41,25 @@ const normalizeText = (str) =>
     .replace(/[^a-z0-9\s]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
+
+// Helper para tanggalin ang quotes, backticks, symbols, at extra spaces sa Masterlist matching
+const normalizeName = (str) =>
+  String(str || '')
+    .toUpperCase()
+    .replace(/[`'"’‘.,\-&/()]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+    const maskBusinessName = (name) =>
+  String(name || '')
+    .trim()
+    .split(/\s+/)
+    .map((word) => {
+      if (word.length <= 2) return word[0] + '*';
+      return word[0] + '*'.repeat(word.length - 2) + word[word.length - 1];
+    })
+    .join(' ');
+
 
 const isNegativeMatch = (businessName, negItem) => {
   const normBiz = normalizeText(businessName);
@@ -290,7 +308,7 @@ export default function App() {
     setOfficeHits([]);
 
     const cleanName = businessNameInput.trim();
-    const cleanPlate = plateNoInput.trim();
+    const cleanPlate = formatPlateNo(plateNoInput);
 
     if (!cleanName || !cleanPlate) {
       setSearchError('Please fill out both Registered Business Name and Plate Number.');
@@ -300,25 +318,39 @@ export default function App() {
     setIsSearching(true);
 
     try {
-      // 1. Hanapin sa Masterlist (exact case-insensitive match sa Business Name + Plate No.)
-      const { data: bizData, error: bizError } = await supabase
+      // 1. Hanapin sa Masterlist gamit muna ang Plate No.
+      const { data: plateMatches, error: bizError } = await supabase
         .from('businesses')
         .select('*')
-        .ilike('business_name', cleanName)
-        .ilike('plate_no', cleanPlate)
-        .maybeSingle();
+        .ilike('plate_no', cleanPlate);
 
       if (bizError) throw bizError;
 
-      if (!bizData) {
-        setSearchError(
-          'No matching record found. Please verify that your Registered Business Name and Plate No. match your official BPLO permit.'
-        );
+      // 2. I-compare ang normalized business name (ignored ang ' ` " - . , atbp.)
+      const inputClean = normalizeName(cleanName);
+      const bizData = (plateMatches || []).find(
+        (row) => normalizeName(row.business_name) === inputClean
+      );
+
+            if (!bizData) {
+        if (plateMatches && plateMatches.length > 0) {
+          const hints = plateMatches
+            .map((row) => maskBusinessName(row.business_name))
+            .join(' / ');
+          setSearchError(
+            `Plate No. ${cleanPlate} was found, but the Business Name does not match. Hint: ${hints}. Please check the exact spelling on your official BPLO permit.`
+          );
+        } else {
+          setSearchError(
+            'No matching record found. Please verify that your Registered Business Name and Plate No. match your official BPLO permit.'
+          );
+        }
         setIsSearching(false);
         return;
       }
 
-      // 2. Kunin ang active negative list records at i-apply ang smart matching
+
+      // 3. Kunin ang active negative list records at i-apply ang smart matching
       const { data: activeNegatives, error: negError } = await supabase
         .from('negative_list')
         .select('*')
@@ -375,10 +407,10 @@ export default function App() {
                 Republic of the Philippines • Municipality of Angat, Bulacan
               </p>
               <h1 className="text-sm sm:text-lg font-bold tracking-tight leading-snug text-white">
-                Business Permit & Licensing Office (BPLO)
+                Business Permit &amp; Licensing Office (BPLO)
               </h1>
               <p className="text-[11px] sm:text-xs text-blue-200 truncate">
-                Official Business Permit Renewal & Clearance Verification Portal
+                Official Business Permit Renewal &amp; Clearance Verification Portal
               </p>
             </div>
           </div>
@@ -412,7 +444,7 @@ export default function App() {
             </div>
 
             <form onSubmit={handleSearch} className="space-y-4">
-                            <div>
+              <div>
                 <label
                   htmlFor="businessName"
                   className="block text-sm font-semibold text-slate-700 mb-1.5"
