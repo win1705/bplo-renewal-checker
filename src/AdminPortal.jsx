@@ -26,6 +26,8 @@ import {
   ChevronUp,
   Sparkles,
   XCircle,
+  Clock,
+  History,
 } from 'lucide-react';
 import { supabase } from './supabaseClient';
 
@@ -58,7 +60,7 @@ const DEPARTMENT_OPTIONS = [
     value: 'BFP',
     label: 'Bureau of Fire Protection (BFP)',
   },
-  ];
+];
 
 const getDepartmentLabel = (code) => {
   const found = DEPARTMENT_OPTIONS.find(
@@ -321,13 +323,38 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
 
   // Masterlist Directory controls
   const [showImporter, setShowImporter] = useState(false);
+  const [showImportGuide, setShowImportGuide] = useState(true);
   const [isUploadingMaster, setIsUploadingMaster] = useState(false);
   const [masterImportReport, setMasterImportReport] = useState(null);
+  const [lastMasterSync, setLastMasterSync] = useState(() => {
+    try {
+      const saved = localStorage.getItem('bplo_last_master_sync');
+      return saved ? JSON.parse(saved) : null;
+    } catch {
+      return null;
+    }
+  });
+  const [importLogs, setImportLogs] = useState([]);
+  const [showImportLogsModal, setShowImportLogsModal] = useState(false);
   const [importConflictModal, setImportConflictModal] = useState(null);
   const [masterSearch, setMasterSearch] = useState('');
   const [barangayFilter, setBarangayFilter] = useState('ALL');
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [currentPage, setCurrentPage] = useState(1);
+
+  const formatSyncTimestamp = (isoString) => {
+    if (!isoString) return 'No bulk sync recorded yet';
+    const d = new Date(isoString);
+    if (Number.isNaN(d.getTime())) return 'Unknown date';
+    return d.toLocaleString('en-US', {
+      month: 'short',
+      day: 'numeric',
+      year: 'numeric',
+      hour: 'numeric',
+      minute: '2-digit',
+      hour12: true,
+    });
+  };
 
   // Add / Edit Business Modal
   const [businessModalOpen, setBusinessModalOpen] = useState(false);
@@ -416,6 +443,17 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
     return allRows;
   }, []);
 
+  const fetchImportLogs = useCallback(async () => {
+    const { data, error } = await supabase
+      .from('import_logs')
+      .select('*')
+      .order('created_at', { ascending: false })
+      .limit(50);
+
+    if (error) throw error;
+    return data || [];
+  }, []);
+
   const loadAllData = useCallback(
     async ({ silent = false } = {}) => {
       if (silent) {
@@ -425,12 +463,22 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
       }
 
       try {
-        const [bizRows, negRows] = await Promise.all([
+        const [bizRows, negRows, logRows] = await Promise.all([
           fetchAllBusinesses(),
           fetchAllNegativeList(),
+          fetchImportLogs(),
         ]);
         setBusinesses(sortBusinesses(bizRows));
         setNegativeList(negRows);
+        setImportLogs(logRows);
+
+        if (logRows.length > 0) {
+          setLastMasterSync({
+            timestamp: logRows[0].created_at,
+            fileName: logRows[0].file_name,
+            synced: logRows[0].synced_count,
+          });
+        }
       } catch (err) {
         console.error('AdminPortal load error:', err);
         showNotice('error', getFriendlyError(err, 'database records'));
@@ -439,7 +487,7 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
         setIsRefreshing(false);
       }
     },
-    [fetchAllBusinesses, fetchAllNegativeList, showNotice]
+    [fetchAllBusinesses, fetchAllNegativeList, fetchImportLogs, showNotice]
   );
 
   useEffect(() => {
@@ -845,6 +893,28 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
         if (error) throw error;
       }
 
+      const syncMeta = {
+        timestamp: new Date().toISOString(),
+        fileName,
+        synced: cleanPayload.length,
+      };
+      setLastMasterSync(syncMeta);
+      try {
+        localStorage.setItem('bplo_last_master_sync', JSON.stringify(syncMeta));
+      } catch {
+        // ignore storage quota errors
+      }
+
+      await supabase.from('import_logs').insert([
+        {
+          file_name: fileName,
+          synced_count: cleanPayload.length,
+          skipped_count: skippedCount,
+          conflicts_resolved: resolvedConflictsCount,
+          uploaded_by: adminLabel,
+        },
+      ]);
+
       await loadAllData({ silent: true });
       setMasterImportReport({
         synced: cleanPayload.length,
@@ -852,6 +922,7 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
         conflicts: resolvedConflictsCount,
         fileName,
       });
+
       setImportConflictModal(null);
       showNotice(
         'success',
@@ -1266,7 +1337,6 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
     } catch (err) {
       console.error('Logout error:', err);
     } finally {
-      // Force-clear any leftover Supabase auth tokens from localStorage
       Object.keys(localStorage).forEach((key) => {
         if (key.startsWith('sb-') && key.endsWith('-auth-token')) {
           localStorage.removeItem(key);
@@ -1501,6 +1571,7 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
                     </h2>
                     <p className="text-xs text-slate-500">
                       Sync or update multiple records from an Excel/CSV file (auto-upsert by Business Name + Plate No.)
+                      {lastMasterSync ? ` • Last sync: ${formatSyncTimestamp(lastMasterSync.timestamp)}` : ''}
                     </p>
                   </div>
                 </div>
@@ -1550,22 +1621,78 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
                     </div>
                   </div>
 
-                  {masterImportReport && (
-                    <div className="text-xs text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2 flex items-center gap-2">
-                      <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                      <span>
-                        Last sync: <strong>{masterImportReport.fileName}</strong> —{' '}
-                        {masterImportReport.synced.toLocaleString()} synced
-                        {masterImportReport.conflicts > 0
-                          ? `, ${masterImportReport.conflicts} duplicate warning(s)`
-                          : ''}
-                        {masterImportReport.skipped > 0
-                          ? `, ${masterImportReport.skipped} skipped`
-                          : ''}
-                        .
+                  {/* Bulk Import Safety Guide */}
+                  <div className="rounded-xl border border-slate-200 bg-slate-50/80 overflow-hidden">
+                    <button
+                      type="button"
+                      onClick={() => setShowImportGuide((prev) => !prev)}
+                      className="w-full px-4 py-2.5 flex items-center justify-between text-left hover:bg-slate-100/70 transition cursor-pointer"
+                    >
+                      <span className="inline-flex items-center gap-2 text-xs font-semibold text-slate-800">
+                        <Info className="w-4 h-4 text-blue-900 shrink-0" />
+                        Bulk Import Safety Guide (Expected Headers &amp; Format)
                       </span>
-                    </div>
-                  )}
+                      {showImportGuide ? (
+                        <ChevronUp className="w-4 h-4 text-slate-400 shrink-0" />
+                      ) : (
+                        <ChevronDown className="w-4 h-4 text-slate-400 shrink-0" />
+                      )}
+                    </button>
+
+                    {showImportGuide && (
+                      <div className="px-4 pb-4 pt-2 border-t border-slate-200/80 text-xs text-slate-600 space-y-3">
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                          <div className="bg-white rounded-lg border border-slate-200 p-3 space-y-1.5">
+                            <p className="font-semibold text-slate-800">Required Headers</p>
+                            <ul className="space-y-1 list-disc list-inside text-[11px] leading-relaxed">
+                              <li>
+                                <span className="font-mono font-semibold text-slate-800">Business Name</span>{' '}
+                                — Exact registered name (ex. <span className="font-mono">ALPHA TEST TRADING</span>).
+                              </li>
+                              <li>
+                                <span className="font-mono font-semibold text-slate-800">Plate No.</span>{' '}
+                                — Format <span className="font-mono">YY-NNNN</span> (ex. <span className="font-mono">26-0001</span>). Auto-pads 1–3 digits.
+                              </li>
+                            </ul>
+                          </div>
+
+                          <div className="bg-white rounded-lg border border-slate-200 p-3 space-y-1.5">
+                            <p className="font-semibold text-slate-800">Optional Headers</p>
+                            <ul className="space-y-1 list-disc list-inside text-[11px] leading-relaxed">
+                              <li>
+                                <span className="font-mono text-slate-800">Barangay</span>,{' '}
+                                <span className="font-mono text-slate-800">Sticker No.</span>,{' '}
+                                <span className="font-mono text-slate-800">FSIC No.</span>,{' '}
+                                <span className="font-mono text-slate-800">OR No.</span>
+                              </li>
+                              <li>
+                                <span className="font-mono text-slate-800">Status</span> — Use{' '}
+                                <span className="font-mono">NEW</span>, <span className="font-mono">RENEWED</span>,{' '}
+                                <span className="font-mono">PENDING</span>, or <span className="font-mono">RETIRED</span> / <span className="font-mono">CLOSED</span> (defaults to <span className="font-mono">RENEWED</span> if blank).
+                              </li>
+                              <li>
+                                <span className="font-mono text-slate-800">Date Issued</span> — <span className="font-mono">YYYY-MM-DD</span> or <span className="font-mono">MM/DD/YYYY</span>.
+                              </li>
+                            </ul>
+                          </div>
+                        </div>
+
+                        <div className="flex items-start gap-2 rounded-lg bg-amber-50 border border-amber-200 px-3 py-2 text-[11px] text-amber-900">
+                          <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                          <div className="space-y-0.5 leading-relaxed">
+                            <p>
+                              <strong>Renewal / Closure Updates:</strong> Matching{' '}
+                              <span className="font-mono">Business Name</span> +{' '}
+                              <span className="font-mono">Plate No.</span> overwrites the existing row; new pairs are inserted. Blank Plate No. rows will be skipped.
+                            </p>
+                            <p>
+                              <strong>Duplicate Guard:</strong> Rows sharing the same Plate No. or Sticker No. will pause in the Conflict Resolution Modal so you can keep, skip, or edit them before syncing.
+                            </p>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                  </div>
                 </div>
               )}
             </div>
@@ -1584,6 +1711,24 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
                         {filteredBusinesses.length.toLocaleString()}
                       </span>{' '}
                       of {businesses.length.toLocaleString()} registered businesses.
+                    </p>
+                    <p className="text-[11px] text-slate-500 mt-1 inline-flex flex-wrap items-center gap-1.5">
+                      <Clock className="w-3.5 h-3.5 text-blue-900 shrink-0" />
+                      <span>
+                        Last Bulk Import:{' '}
+                        <strong className="text-slate-700">
+                          {lastMasterSync ? formatSyncTimestamp(lastMasterSync.timestamp) : 'No sync yet'}
+                        </strong>
+                        {lastMasterSync?.fileName ? ` (${lastMasterSync.fileName})` : ''}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setShowImportLogsModal(true)}
+                        className="ml-1 inline-flex items-center gap-1 text-blue-900 hover:underline font-semibold cursor-pointer"
+                      >
+                        <History className="w-3 h-3" />
+                        View History ({importLogs.length})
+                      </button>
                     </p>
                   </div>
 
@@ -2623,6 +2768,83 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
           </div>
         );
       })()}
+
+      {/* ======================= IMPORT HISTORY / LOGS MODAL ======================= */}
+      {showImportLogsModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs">
+          <div className="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-3xl max-h-[85vh] flex flex-col overflow-hidden">
+            <div className="px-6 py-4 bg-blue-950 text-white flex items-center justify-between shrink-0">
+              <div className="flex items-center gap-2.5">
+                <History className="w-5 h-5 text-amber-400" />
+                <div>
+                  <h3 className="text-base font-bold">Bulk Import History</h3>
+                  <p className="text-xs text-blue-200">
+                    Latest 50 masterlist sync logs shared across all admin devices
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowImportLogsModal(false)}
+                className="p-1 rounded-lg hover:bg-blue-900 text-blue-200 hover:text-white transition cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="overflow-y-auto overflow-x-auto flex-1 p-4">
+              {importLogs.length === 0 ? (
+                <div className="py-12 text-center text-sm text-slate-500">
+                  No bulk import logs recorded yet.
+                </div>
+              ) : (
+                <table className="w-full text-sm text-left border-collapse">
+                  <thead className="bg-slate-100 text-slate-600 text-xs uppercase tracking-wider border-b border-slate-200">
+                    <tr>
+                      <th className="px-3 py-2.5 font-semibold">Date &amp; Time</th>
+                      <th className="px-3 py-2.5 font-semibold">File Name</th>
+                      <th className="px-3 py-2.5 font-semibold text-right">Synced</th>
+                      <th className="px-3 py-2.5 font-semibold text-right">Skipped</th>
+                      <th className="px-3 py-2.5 font-semibold">Uploaded By</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {importLogs.map((log) => (
+                      <tr key={log.id} className="hover:bg-slate-50">
+                        <td className="px-3 py-2.5 text-xs text-slate-700 whitespace-nowrap">
+                          {formatSyncTimestamp(log.created_at)}
+                        </td>
+                        <td className="px-3 py-2.5 text-xs font-medium text-slate-900">
+                          {log.file_name}
+                        </td>
+                        <td className="px-3 py-2.5 text-xs font-semibold text-emerald-700 text-right tabular-nums">
+                          {log.synced_count.toLocaleString()}
+                        </td>
+                        <td className="px-3 py-2.5 text-xs text-slate-600 text-right tabular-nums">
+                          {log.skipped_count.toLocaleString()}
+                        </td>
+                        <td className="px-3 py-2.5 text-xs text-slate-600 truncate max-w-[180px]">
+                          {log.uploaded_by || 'BPLO Admin'}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+
+            <div className="px-6 py-3 bg-slate-50 border-t border-slate-200 flex justify-end shrink-0">
+              <button
+                type="button"
+                onClick={() => setShowImportLogsModal(false)}
+                className="px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-xs font-semibold text-slate-700 transition cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* ======================= CONFIRMATION MODAL ======================= */}
       {confirmModal && (
