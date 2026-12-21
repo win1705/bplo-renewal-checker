@@ -33,58 +33,6 @@ const OFFICES = [
   { code: 'BFP', name: 'Bureau of Fire Protection (BFP)' }
 ];
 
-// Normalize business names para mag-match kahit may parentheses o punctuation differences
-const normalizeText = (str) =>
-  String(str || '')
-    .toLowerCase()
-    .replace(/\([^)]*\)/g, '')
-    .replace(/[^a-z0-9\s]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-
-// Helper para tanggalin ang quotes, backticks, symbols, at extra spaces sa Masterlist matching
-const normalizeName = (str) =>
-  (str || '')
-    .toUpperCase()
-    .replace(/[^A-Z0-9]/g, ''); // Tinatanggal lahat ng symbols, hyphens, apostrophes, at spaces
-
-
-    const maskBusinessName = (name) =>
-  String(name || '')
-    .trim()
-    .split(/\s+/)
-    .map((word) => {
-      if (word.length <= 2) return word[0] + '*';
-      return word[0] + '*'.repeat(word.length - 2) + word[word.length - 1];
-    })
-    .join(' ');
-
-
-const isNegativeMatch = (businessName, negItem) => {
-  const normBiz = normalizeText(businessName);
-  const normNegBiz = normalizeText(negItem.business_name);
-  const normNegOwner = normalizeText(negItem.owner_name);
-
-  if (!normBiz) return false;
-
-  // 1. Exact normalized match sa business_name o owner_name
-  if (normNegBiz && normBiz === normNegBiz) return true;
-  if (normNegOwner && normBiz === normNegOwner) return true;
-
-  // 2. Blanket entry match (e.g., "All ALFAMART" sa MHO negative list)
-  if (normNegBiz.startsWith('all ')) {
-    const brand = normNegBiz.slice(4).trim();
-    if (brand.length >= 3) {
-      const words = normBiz.split(' ');
-      if (words.includes(brand) || normBiz.startsWith(brand)) {
-        return true;
-      }
-    }
-  }
-
-  return false;
-};
-
 // ==================== ADMIN LOGIN COMPONENT ====================
 
 function AdminLogin({ onLoginSuccess, onBack }) {
@@ -299,7 +247,7 @@ export default function App() {
     );
   }
 
-  // ==================== PUBLIC SEARCH ====================
+  // ==================== PUBLIC SEARCH (RPC-SECURED) ====================
   const handleSearch = async (e) => {
     e.preventDefault();
     setSearchError('');
@@ -317,52 +265,28 @@ export default function App() {
     setIsSearching(true);
 
     try {
-      // 1. Hanapin sa Masterlist gamit muna ang Plate No.
-      const { data: plateMatches, error: bizError } = await supabase
-        .from('businesses')
-        .select('*')
-        .ilike('plate_no', cleanPlate);
+      const { data, error } = await supabase.rpc('lookup_business_status', {
+        p_business_name: cleanName,
+        p_plate_no: cleanPlate
+      });
 
-      if (bizError) throw bizError;
+      if (error) throw error;
 
-      // 2. I-compare ang normalized business name (ignored ang ' ` " - . , atbp.)
-      const inputClean = normalizeName(cleanName);
-      const bizData = (plateMatches || []).find(
-        (row) => normalizeName(row.business_name) === inputClean
-      );
-
-            if (!bizData) {
-        if (plateMatches && plateMatches.length > 0) {
-          const hints = plateMatches
-            .map((row) => maskBusinessName(row.business_name))
-            .join(' / ');
+      if (!data?.found) {
+        if (data?.reason === 'name_mismatch' && data?.hint) {
           setSearchError(
-            `Plate No. ${cleanPlate} was found, but the Business Name does not match. Hint: ${hints}. Please check the exact spelling on your official BPLO permit.`
+            `Plate No. ${cleanPlate} was found, but the Business Name does not match. Hint: ${data.hint}. Please check the exact spelling on your official BPLO permit.`
           );
         } else {
           setSearchError(
             'No matching record found. Please verify that your Registered Business Name and Plate No. match your official BPLO permit.'
           );
         }
-        setIsSearching(false);
         return;
       }
 
-
-      // 3. Kunin ang active negative list records at i-apply ang smart matching
-      const { data: activeNegatives, error: negError } = await supabase
-        .from('negative_list')
-        .select('*')
-        .eq('is_resolved', false);
-
-      if (negError) throw negError;
-
-      const hits = (activeNegatives || []).filter((item) =>
-        isNegativeMatch(bizData.business_name, item)
-      );
-
-      setMatchedBusiness(bizData);
-      setOfficeHits(hits);
+      setMatchedBusiness(data.business);
+      setOfficeHits(data.negative_list || []);
 
       setTimeout(() => {
         resultRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
