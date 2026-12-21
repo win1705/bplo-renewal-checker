@@ -296,6 +296,7 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
   const [showImporter, setShowImporter] = useState(false);
   const [isUploadingMaster, setIsUploadingMaster] = useState(false);
   const [masterImportReport, setMasterImportReport] = useState(null);
+  const [importConflictModal, setImportConflictModal] = useState(null);
   const [masterSearch, setMasterSearch] = useState('');
   const [barangayFilter, setBarangayFilter] = useState('ALL');
   const [statusFilter, setStatusFilter] = useState('ALL');
@@ -777,205 +778,224 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
     });
   };
 
-  // -------------------- Masterlist Excel Bulk Import & Export --------------------
+  // -------------------- Masterlist Excel Bulk Import & Conflict Resolution --------------------
+
+  const runMasterUpsert = async (
+    rowsToSync,
+    fileName,
+    skippedCount,
+    resolvedConflictsCount = 0
+  ) => {
+    setIsUploadingMaster(true);
+    try {
+      const cleanPayload = rowsToSync.map(({ _tempId, _include, _conflictTypes, ...rest }) => ({
+        ...rest,
+        plate_no: formatPlateNo(rest.plate_no),
+      }));
+
+      for (let i = 0; i < cleanPayload.length; i += UPSERT_BATCH_SIZE) {
+        const batch = cleanPayload.slice(i, i + UPSERT_BATCH_SIZE);
+        const { error } = await supabase
+          .from('businesses')
+          .upsert(batch, { onConflict: 'business_name,plate_no' });
+
+        if (error) throw error;
+      }
+
+      await loadAllData({ silent: true });
+      setMasterImportReport({
+        synced: cleanPayload.length,
+        skipped: skippedCount,
+        conflicts: resolvedConflictsCount,
+        fileName,
+      });
+      setImportConflictModal(null);
+      showNotice(
+        'success',
+        `Successfully synced ${cleanPayload.length.toLocaleString()} records from "${fileName}".`
+      );
+    } catch (err) {
+      console.error('Masterlist import error:', err);
+      showNotice('error', getFriendlyError(err, 'Masterlist import'));
+    } finally {
+      setIsUploadingMaster(false);
+    }
+  };
+
+  const updateConflictRow = (tempId, patch) => {
+    setImportConflictModal((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        allRows: prev.allRows.map((row) =>
+          row._tempId === tempId ? { ...row, ...patch } : row
+        ),
+      };
+    });
+  };
 
   const handleMasterlistUpload = async (e) => {
-  const file = e.target.files?.[0];
-  e.target.value = '';
-  if (!file) return;
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
 
-  setIsUploadingMaster(true);
-  setMasterImportReport(null);
+    setIsUploadingMaster(true);
+    setMasterImportReport(null);
 
-  try {
-    const arrayBuffer = await file.arrayBuffer();
-    const workbook = XLSX.read(arrayBuffer, { type: 'array' });
-    const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
-    const rawRows = XLSX.utils.sheet_to_json(firstSheet, { defval: '' });
+    try {
+      const arrayBuffer = await file.arrayBuffer();
+      const workbook = XLSX.read(arrayBuffer, { type: 'array' });
+      const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
+      const rawRows = XLSX.utils.sheet_to_json(firstSheet, { defval: '' });
 
-    if (!rawRows.length) {
-      throw new Error('The selected Excel/CSV file is empty.');
-    }
+      if (!rawRows.length) {
+        throw new Error('The selected Excel/CSV file is empty.');
+      }
 
-    const dedupeMap = new Map();
-    const plateCounts = new Map();
-    const stickerCounts = new Map();
-    let skipped = 0;
+      const dedupeMap = new Map();
+      const plateCounts = new Map();
+      const stickerCounts = new Map();
+      let skipped = 0;
 
-    rawRows.forEach((raw) => {
-      const normalizedRow = {};
-      Object.keys(raw).forEach((k) => {
-        normalizedRow[normalizeHeaderKey(k)] = raw[k];
+      rawRows.forEach((raw) => {
+        const normalizedRow = {};
+        Object.keys(raw).forEach((k) => {
+          normalizedRow[normalizeHeaderKey(k)] = raw[k];
+        });
+
+        const businessName = pickField(normalizedRow, [
+          'businessname',
+          'registeredbusinessname',
+          'tradename',
+          'nameofbusiness',
+          'establishment',
+          'name',
+        ]);
+        const plateNo = pickField(normalizedRow, [
+          'plateno',
+          'platenumber',
+          'businessplateno',
+          'businessplatenumber',
+          'plate',
+          'permitno',
+        ]);
+
+        if (!businessName || !plateNo) {
+          skipped += 1;
+          return;
+        }
+
+        const dateRaw = pickField(normalizedRow, [
+          'dateissued',
+          'issueddate',
+          'date',
+          'paymentdate',
+          'ordate',
+        ]);
+        const stickerNo = pickField(normalizedRow, ['stickerno', 'stickernumber', 'sticker']);
+
+        const record = {
+          business_name: businessName,
+          plate_no: formatPlateNo(plateNo),
+          barangay: pickField(normalizedRow, ['barangay', 'brgy', 'address']),
+          sticker_no: stickerNo,
+          fsic_no: pickField(normalizedRow, ['fsicno', 'fsicnumber', 'fsic']),
+          or_no: pickField(normalizedRow, ['orno', 'ornumber', 'officialreceipt', 'or']),
+          status: pickField(normalizedRow, ['status', 'permitstatus', 'type']) || 'RENEWED',
+          date_issued: formatDateValue(dateRaw) || null,
+        };
+
+        const plateKey = record.plate_no.toUpperCase();
+        plateCounts.set(plateKey, (plateCounts.get(plateKey) || 0) + 1);
+
+        if (stickerNo) {
+          const stickerKey = stickerNo.toUpperCase();
+          stickerCounts.set(stickerKey, (stickerCounts.get(stickerKey) || 0) + 1);
+        }
+
+        const key = `${businessName.toUpperCase()}|||${plateKey}`;
+        dedupeMap.set(key, record);
       });
 
-      const businessName = pickField(normalizedRow, [
-        'businessname',
-        'registeredbusinessname',
-        'tradename',
-        'nameofbusiness',
-        'establishment',
-        'name',
-      ]);
-      const plateNo = pickField(normalizedRow, [
-        'plateno',
-        'platenumber',
-        'businessplateno',
-        'businessplatenumber',
-        'plate',
-        'permitno',
-      ]);
+      const cleanRows = Array.from(dedupeMap.values()).map((row, idx) => {
+        const conflicts = [];
+        if ((plateCounts.get(row.plate_no.toUpperCase()) || 0) > 1) {
+          conflicts.push('PLATE');
+        }
+        if (row.sticker_no && (stickerCounts.get(row.sticker_no.toUpperCase()) || 0) > 1) {
+          conflicts.push('STICKER');
+        }
+        return {
+          ...row,
+          _tempId: idx,
+          _include: true,
+          _conflictTypes: conflicts,
+        };
+      });
 
-      if (!businessName || !plateNo) {
-        skipped += 1;
+      if (!cleanRows.length) {
+        throw new Error(
+          'No valid rows found. Please ensure the file has Business Name and Plate No. columns.'
+        );
+      }
+
+      const conflictRows = cleanRows.filter((r) => r._conflictTypes.length > 0);
+
+      if (conflictRows.length > 0) {
+        setIsUploadingMaster(false);
+        setImportConflictModal({
+          fileName: file.name,
+          skipped,
+          allRows: cleanRows,
+        });
         return;
       }
 
-      const dateRaw = pickField(normalizedRow, [
-        'dateissued',
-        'issueddate',
-        'date',
-        'paymentdate',
-        'ordate',
-      ]);
-
-      const stickerNo = pickField(normalizedRow, ['stickerno', 'stickernumber', 'sticker']);
-
-      const record = {
-        business_name: businessName,
-        plate_no: plateNo,
-        barangay: pickField(normalizedRow, ['barangay', 'brgy', 'address']),
-        sticker_no: stickerNo,
-        fsic_no: pickField(normalizedRow, ['fsicno', 'fsicnumber', 'fsic']),
-        or_no: pickField(normalizedRow, ['orno', 'ornumber', 'officialreceipt', 'or']),
-        status: pickField(normalizedRow, ['status', 'permitstatus', 'type']) || 'RENEWED',
-        date_issued: formatDateValue(dateRaw) || null,
-      };
-
-      const plateKey = plateNo.toUpperCase();
-      plateCounts.set(plateKey, [...(plateCounts.get(plateKey) || []), businessName]);
-
-      if (stickerNo) {
-        const stickerKey = stickerNo.toUpperCase();
-        stickerCounts.set(stickerKey, [...(stickerCounts.get(stickerKey) || []), businessName]);
-      }
-
-      const key = `${businessName.toUpperCase()}|||${plateKey}`;
-      dedupeMap.set(key, record);
-    });
-
-    const cleanRows = Array.from(dedupeMap.values());
-    if (!cleanRows.length) {
-      throw new Error(
-        'No valid rows found. Please ensure the file has Business Name and Plate No. columns.'
-      );
-    }
-
-    const plateConflicts = Array.from(plateCounts.entries()).filter(([, names]) => names.length > 1);
-    const stickerConflicts = Array.from(stickerCounts.entries()).filter(([, names]) => names.length > 1);
-
-    const runUpsert = async () => {
-      setIsUploadingMaster(true);
-      try {
-        for (let i = 0; i < cleanRows.length; i += UPSERT_BATCH_SIZE) {
-          const batch = cleanRows.slice(i, i + UPSERT_BATCH_SIZE);
-          const { error } = await supabase
-            .from('businesses')
-            .upsert(batch, { onConflict: 'business_name,plate_no' });
-
-          if (error) throw error;
-        }
-
-        await loadAllData({ silent: true });
-        setMasterImportReport({
-          synced: cleanRows.length,
-          skipped,
-          conflicts: plateConflicts.length + stickerConflicts.length,
-          fileName: file.name,
-        });
-        showNotice(
-          'success',
-          `Successfully synced ${cleanRows.length.toLocaleString()} records from "${file.name}".`
-        );
-      } catch (err) {
-        console.error('Masterlist import error:', err);
-        showNotice('error', getFriendlyError(err, 'Masterlist import'));
-      } finally {
-        setIsUploadingMaster(false);
-      }
-    };
-
-    if (plateConflicts.length > 0 || stickerConflicts.length > 0) {
-      const samplePlates = plateConflicts
-        .slice(0, 3)
-        .map(([p, names]) => `${p} (${names.length}x)`)
-        .join(', ');
-      const sampleStickers = stickerConflicts
-        .slice(0, 3)
-        .map(([s, names]) => `${s} (${names.length}x)`)
-        .join(', ');
-
+      await runMasterUpsert(cleanRows, file.name, skipped, 0);
+    } catch (err) {
+      console.error('Masterlist import error:', err);
+      showNotice('error', getFriendlyError(err, 'Masterlist import'));
       setIsUploadingMaster(false);
-      setConfirmModal({
-        title: 'Duplicate Plate / Sticker Detected',
-        description: `Found ${plateConflicts.length} duplicate Plate No.(s)${
-          samplePlates ? ` [${samplePlates}]` : ''
-        } and ${stickerConflicts.length} duplicate Sticker No.(s)${
-          sampleStickers ? ` [${sampleStickers}]` : ''
-        } in "${file.name}". Proceed with importing ${cleanRows.length.toLocaleString()} records anyway?`,
-        confirmLabel: 'Proceed & Sync',
-        variant: 'warning',
-        onConfirm: runUpsert,
-      });
-      return;
     }
-
-    await runUpsert();
-  } catch (err) {
-    console.error('Masterlist import error:', err);
-    showNotice('error', getFriendlyError(err, 'Masterlist import'));
-    setIsUploadingMaster(false);
-  }
-};
-
+  };
 
   const handleExportMasterlist = () => {
-  const exportRows = filteredBusinesses.map((b) => ({
-    'Business Name': b.business_name || '',
-    'Plate No.': b.plate_no || '',
-    Barangay: b.barangay || '',
-    Status: b.status || '',
-    'Sticker No.': b.sticker_no || '',
-    'FSIC No.': b.fsic_no || '',
-    'OR No.': b.or_no || '',
-    'Date Issued': formatDateValue(b.date_issued) || '',
-  }));
+    const exportRows = filteredBusinesses.map((b) => ({
+      'Business Name': b.business_name || '',
+      'Plate No.': b.plate_no || '',
+      Barangay: b.barangay || '',
+      Status: b.status || '',
+      'Sticker No.': b.sticker_no || '',
+      'FSIC No.': b.fsic_no || '',
+      'OR No.': b.or_no || '',
+      'Date Issued': formatDateValue(b.date_issued) || '',
+    }));
 
-  const safePart = (str) =>
-    String(str || '')
-      .trim()
-      .toUpperCase()
-      .replace(/[^A-Z0-9]+/g, '_')
-      .replace(/^_+|_+$/g, '');
+    const safePart = (str) =>
+      String(str || '')
+        .trim()
+        .toUpperCase()
+        .replace(/[^A-Z0-9]+/g, '_')
+        .replace(/^_+|_+$/g, '');
 
-  const nameParts = ['BPLO_MASTERLIST_2026'];
-  if (barangayFilter !== 'ALL') nameParts.push(safePart(barangayFilter));
-  if (statusFilter !== 'ALL') nameParts.push(safePart(statusFilter));
-  if (barangayFilter === 'ALL' && statusFilter === 'ALL') {
-    nameParts.push(new Date().toISOString().slice(0, 10));
-  }
+    const nameParts = ['BPLO_MASTERLIST_2026'];
+    if (barangayFilter !== 'ALL') nameParts.push(safePart(barangayFilter));
+    if (statusFilter !== 'ALL') nameParts.push(safePart(statusFilter));
+    if (barangayFilter === 'ALL' && statusFilter === 'ALL') {
+      nameParts.push(new Date().toISOString().slice(0, 10));
+    }
 
-  const fileName = `${nameParts.join('_')}.xlsx`;
-  const ws = XLSX.utils.json_to_sheet(exportRows);
-  const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, ws, 'Masterlist');
-  XLSX.writeFile(wb, fileName);
+    const fileName = `${nameParts.join('_')}.xlsx`;
+    const ws = XLSX.utils.json_to_sheet(exportRows);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Masterlist');
+    XLSX.writeFile(wb, fileName);
 
-  showNotice(
-    'success',
-    `Exported ${exportRows.length.toLocaleString()} record(s) to ${fileName}.`
-  );
-};
-
+    showNotice(
+      'success',
+      `Exported ${exportRows.length.toLocaleString()} record(s) to ${fileName}.`
+    );
+  };
 
   // -------------------- Negative List CRUD & Bulk Upload --------------------
 
@@ -1494,11 +1514,10 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
                         Last sync: <strong>{masterImportReport.fileName}</strong> —{' '}
                         {masterImportReport.synced.toLocaleString()} synced
                         {masterImportReport.conflicts > 0
-                        ? `, ${masterImportReport.conflicts} duplicate warning(s)`
-                        : ''}
-
+                          ? `, ${masterImportReport.conflicts} duplicate warning(s)`
+                          : ''}
                         {masterImportReport.skipped > 0
-                          ? `, ${masterImportReport.skipped} skipped (missing Business Name or Plate No.)`
+                          ? `, ${masterImportReport.skipped} skipped`
                           : ''}
                         .
                       </span>
@@ -1526,19 +1545,19 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={handleExportMasterlist}
-                        disabled={filteredBusinesses.length === 0}
-                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 transition disabled:opacity-50 cursor-pointer"
-                      >
-                        <Download className="w-3.5 h-3.5" />
-                        {barangayFilter !== 'ALL'
-                          ? `Export ${barangayFilter} (.xlsx)`
-                          : statusFilter !== 'ALL'
-                          ? `Export ${statusFilter} (.xlsx)`
-                          : 'Export .xlsx'}
-                      </button>
+                    <button
+                      type="button"
+                      onClick={handleExportMasterlist}
+                      disabled={filteredBusinesses.length === 0}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 transition disabled:opacity-50 cursor-pointer"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      {barangayFilter !== 'ALL'
+                        ? `Export ${barangayFilter} (.xlsx)`
+                        : statusFilter !== 'ALL'
+                        ? `Export ${statusFilter} (.xlsx)`
+                        : 'Export .xlsx'}
+                    </button>
                     <button
                       type="button"
                       onClick={openAddBusinessModal}
@@ -2356,6 +2375,169 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
           </div>
         </div>
       )}
+
+      {/* ======================= IMPORT CONFLICT RESOLUTION MODAL ======================= */}
+      {importConflictModal && (() => {
+        const conflictRows = importConflictModal.allRows.filter(
+          (r) => r._conflictTypes.length > 0
+        );
+        const includedRows = importConflictModal.allRows.filter((r) => r._include);
+        const includedConflicts = conflictRows.filter((r) => r._include);
+
+        return (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs">
+            <div className="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-4xl max-h-[90vh] flex flex-col overflow-hidden">
+              {/* Header */}
+              <div className="px-6 py-4 bg-amber-500 text-white flex items-start justify-between gap-3 shrink-0">
+                <div className="flex items-start gap-3">
+                  <AlertTriangle className="w-6 h-6 shrink-0 mt-0.5" />
+                  <div>
+                    <h3 className="text-base font-bold">
+                      Resolve Duplicate Plate / Sticker ({conflictRows.length} rows flagged)
+                    </h3>
+                    <p className="text-xs text-amber-50 mt-0.5">
+                      File: <strong>{importConflictModal.fileName}</strong> — Check/uncheck rows to keep or skip, or edit Plate No. / Sticker No. directly before syncing.
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setImportConflictModal(null)}
+                  disabled={isUploadingMaster}
+                  className="p-1 rounded-lg hover:bg-amber-600/50 text-white transition cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              {/* Table Body */}
+              <div className="overflow-y-auto overflow-x-auto flex-1 p-4">
+                <table className="w-full text-sm text-left border-collapse">
+                  <thead className="bg-slate-100 text-slate-600 text-xs uppercase tracking-wider border-b border-slate-200">
+                    <tr>
+                      <th className="px-3 py-2.5 font-semibold w-10 text-center">Keep</th>
+                      <th className="px-3 py-2.5 font-semibold">Business Name</th>
+                      <th className="px-3 py-2.5 font-semibold">Barangay</th>
+                      <th className="px-3 py-2.5 font-semibold">Plate No.</th>
+                      <th className="px-3 py-2.5 font-semibold">Sticker No.</th>
+                      <th className="px-3 py-2.5 font-semibold">Conflict</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {conflictRows.map((row) => (
+                      <tr
+                        key={row._tempId}
+                        className={row._include ? 'bg-white' : 'bg-slate-50 opacity-60'}
+                      >
+                        <td className="px-3 py-2.5 text-center">
+                          <input
+                            type="checkbox"
+                            checked={row._include}
+                            onChange={(e) =>
+                              updateConflictRow(row._tempId, { _include: e.target.checked })
+                            }
+                            className="w-4 h-4 accent-blue-900 cursor-pointer"
+                          />
+                        </td>
+                        <td className="px-3 py-2.5 font-semibold text-slate-900 min-w-[180px]">
+                          {row.business_name}
+                        </td>
+                        <td className="px-3 py-2.5 text-xs text-slate-600 whitespace-nowrap">
+                          {row.barangay || '—'}
+                        </td>
+                        <td className="px-3 py-2.5 min-w-[140px]">
+                          <input
+                            type="text"
+                            value={row.plate_no}
+                            disabled={!row._include}
+                            onChange={(e) =>
+                              updateConflictRow(row._tempId, { plate_no: e.target.value })
+                            }
+                            className={`w-full px-2.5 py-1.5 text-xs font-mono rounded-lg border focus:outline-none focus:ring-2 focus:ring-blue-900/20 ${
+                              row._conflictTypes.includes('PLATE')
+                                ? 'border-amber-400 bg-amber-50/50 text-amber-950'
+                                : 'border-slate-300 bg-white'
+                            }`}
+                          />
+                        </td>
+                        <td className="px-3 py-2.5 min-w-[150px]">
+                          <input
+                            type="text"
+                            value={row.sticker_no}
+                            disabled={!row._include}
+                            onChange={(e) =>
+                              updateConflictRow(row._tempId, { sticker_no: e.target.value })
+                            }
+                            placeholder="Optional"
+                            className={`w-full px-2.5 py-1.5 text-xs font-mono rounded-lg border focus:outline-none focus:ring-2 focus:ring-blue-900/20 ${
+                              row._conflictTypes.includes('STICKER')
+                                ? 'border-amber-400 bg-amber-50/50 text-amber-950'
+                                : 'border-slate-300 bg-white'
+                            }`}
+                          />
+                        </td>
+                        <td className="px-3 py-2.5 whitespace-nowrap">
+                          <div className="flex flex-wrap gap-1">
+                            {row._conflictTypes.map((type) => (
+                              <span
+                                key={type}
+                                className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-200"
+                              >
+                                DUP {type}
+                              </span>
+                            ))}
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              {/* Footer */}
+              <div className="px-6 py-4 bg-slate-50 border-t border-slate-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 shrink-0">
+                <p className="text-xs text-slate-600">
+                  Will sync <strong>{includedRows.length.toLocaleString()}</strong> total row(s)
+                  {includedConflicts.length < conflictRows.length && (
+                    <span>
+                      {' '}
+                      ({conflictRows.length - includedConflicts.length} skipped)
+                    </span>
+                  )}
+                  .
+                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setImportConflictModal(null)}
+                    disabled={isUploadingMaster}
+                    className="px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-xs font-semibold text-slate-700 transition cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isUploadingMaster || includedRows.length === 0}
+                    onClick={() =>
+                      runMasterUpsert(
+                        includedRows,
+                        importConflictModal.fileName,
+                        importConflictModal.skipped +
+                          (importConflictModal.allRows.length - includedRows.length),
+                        includedConflicts.length
+                      )
+                    }
+                    className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-blue-900 hover:bg-blue-800 text-xs font-semibold text-white transition disabled:opacity-60 cursor-pointer"
+                  >
+                    {isUploadingMaster && <Loader2 className="w-4 h-4 animate-spin" />}
+                    Sync Selected ({includedRows.length})
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* ======================= CONFIRMATION MODAL ======================= */}
       {confirmModal && (
