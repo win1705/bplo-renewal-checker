@@ -780,110 +780,163 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
   // -------------------- Masterlist Excel Bulk Import & Export --------------------
 
   const handleMasterlistUpload = async (e) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
+  const file = e.target.files?.[0];
+  e.target.value = '';
+  if (!file) return;
 
-    setIsUploadingMaster(true);
-    setMasterImportReport(null);
+  setIsUploadingMaster(true);
+  setMasterImportReport(null);
 
-    try {
-      const arrayBuffer = await file.arrayBuffer();
-      const workbook = XLSX.read(arrayBuffer, { type: 'array' });
-      const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
-      const rawRows = XLSX.utils.sheet_to_json(firstSheet, { defval: '' });
+  try {
+    const arrayBuffer = await file.arrayBuffer();
+    const workbook = XLSX.read(arrayBuffer, { type: 'array' });
+    const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
+    const rawRows = XLSX.utils.sheet_to_json(firstSheet, { defval: '' });
 
-      if (!rawRows.length) {
-        throw new Error('The selected Excel/CSV file is empty.');
+    if (!rawRows.length) {
+      throw new Error('The selected Excel/CSV file is empty.');
+    }
+
+    const dedupeMap = new Map();
+    const plateCounts = new Map();
+    const stickerCounts = new Map();
+    let skipped = 0;
+
+    rawRows.forEach((raw) => {
+      const normalizedRow = {};
+      Object.keys(raw).forEach((k) => {
+        normalizedRow[normalizeHeaderKey(k)] = raw[k];
+      });
+
+      const businessName = pickField(normalizedRow, [
+        'businessname',
+        'registeredbusinessname',
+        'tradename',
+        'nameofbusiness',
+        'establishment',
+        'name',
+      ]);
+      const plateNo = pickField(normalizedRow, [
+        'plateno',
+        'platenumber',
+        'businessplateno',
+        'businessplatenumber',
+        'plate',
+        'permitno',
+      ]);
+
+      if (!businessName || !plateNo) {
+        skipped += 1;
+        return;
       }
 
-      const dedupeMap = new Map();
-      let skipped = 0;
+      const dateRaw = pickField(normalizedRow, [
+        'dateissued',
+        'issueddate',
+        'date',
+        'paymentdate',
+        'ordate',
+      ]);
 
-      rawRows.forEach((raw) => {
-        const normalizedRow = {};
-        Object.keys(raw).forEach((k) => {
-          normalizedRow[normalizeHeaderKey(k)] = raw[k];
-        });
+      const stickerNo = pickField(normalizedRow, ['stickerno', 'stickernumber', 'sticker']);
 
-        const businessName = pickField(normalizedRow, [
-          'businessname',
-          'registeredbusinessname',
-          'tradename',
-          'nameofbusiness',
-          'establishment',
-          'name',
-        ]);
-        const plateNo = pickField(normalizedRow, [
-          'plateno',
-          'platenumber',
-          'businessplateno',
-          'businessplatenumber',
-          'plate',
-          'permitno',
-        ]);
+      const record = {
+        business_name: businessName,
+        plate_no: plateNo,
+        barangay: pickField(normalizedRow, ['barangay', 'brgy', 'address']),
+        sticker_no: stickerNo,
+        fsic_no: pickField(normalizedRow, ['fsicno', 'fsicnumber', 'fsic']),
+        or_no: pickField(normalizedRow, ['orno', 'ornumber', 'officialreceipt', 'or']),
+        status: pickField(normalizedRow, ['status', 'permitstatus', 'type']) || 'RENEWED',
+        date_issued: formatDateValue(dateRaw) || null,
+      };
 
-        if (!businessName || !plateNo) {
-          skipped += 1;
-          return;
+      const plateKey = plateNo.toUpperCase();
+      plateCounts.set(plateKey, [...(plateCounts.get(plateKey) || []), businessName]);
+
+      if (stickerNo) {
+        const stickerKey = stickerNo.toUpperCase();
+        stickerCounts.set(stickerKey, [...(stickerCounts.get(stickerKey) || []), businessName]);
+      }
+
+      const key = `${businessName.toUpperCase()}|||${plateKey}`;
+      dedupeMap.set(key, record);
+    });
+
+    const cleanRows = Array.from(dedupeMap.values());
+    if (!cleanRows.length) {
+      throw new Error(
+        'No valid rows found. Please ensure the file has Business Name and Plate No. columns.'
+      );
+    }
+
+    const plateConflicts = Array.from(plateCounts.entries()).filter(([, names]) => names.length > 1);
+    const stickerConflicts = Array.from(stickerCounts.entries()).filter(([, names]) => names.length > 1);
+
+    const runUpsert = async () => {
+      setIsUploadingMaster(true);
+      try {
+        for (let i = 0; i < cleanRows.length; i += UPSERT_BATCH_SIZE) {
+          const batch = cleanRows.slice(i, i + UPSERT_BATCH_SIZE);
+          const { error } = await supabase
+            .from('businesses')
+            .upsert(batch, { onConflict: 'business_name,plate_no' });
+
+          if (error) throw error;
         }
 
-        const dateRaw = pickField(normalizedRow, [
-          'dateissued',
-          'issueddate',
-          'date',
-          'paymentdate',
-          'ordate',
-        ]);
-
-        const record = {
-          business_name: businessName,
-          plate_no: plateNo,
-          barangay: pickField(normalizedRow, ['barangay', 'brgy', 'address']),
-          sticker_no: pickField(normalizedRow, ['stickerno', 'stickernumber', 'sticker']),
-          fsic_no: pickField(normalizedRow, ['fsicno', 'fsicnumber', 'fsic']),
-          or_no: pickField(normalizedRow, ['orno', 'ornumber', 'officialreceipt', 'or']),
-          status: pickField(normalizedRow, ['status', 'permitstatus', 'type']) || 'RENEWED',
-          date_issued: formatDateValue(dateRaw) || null,
-        };
-
-        const key = `${businessName.toUpperCase()}|||${plateNo.toUpperCase()}`;
-        dedupeMap.set(key, record);
-      });
-
-      const cleanRows = Array.from(dedupeMap.values());
-      if (!cleanRows.length) {
-        throw new Error(
-          'No valid rows found. Please ensure the file has Business Name and Plate No. columns.'
+        await loadAllData({ silent: true });
+        setMasterImportReport({
+          synced: cleanRows.length,
+          skipped,
+          conflicts: plateConflicts.length + stickerConflicts.length,
+          fileName: file.name,
+        });
+        showNotice(
+          'success',
+          `Successfully synced ${cleanRows.length.toLocaleString()} records from "${file.name}".`
         );
+      } catch (err) {
+        console.error('Masterlist import error:', err);
+        showNotice('error', getFriendlyError(err, 'Masterlist import'));
+      } finally {
+        setIsUploadingMaster(false);
       }
+    };
 
-      for (let i = 0; i < cleanRows.length; i += UPSERT_BATCH_SIZE) {
-        const batch = cleanRows.slice(i, i + UPSERT_BATCH_SIZE);
-        const { error } = await supabase
-          .from('businesses')
-          .upsert(batch, { onConflict: 'business_name,plate_no' });
+    if (plateConflicts.length > 0 || stickerConflicts.length > 0) {
+      const samplePlates = plateConflicts
+        .slice(0, 3)
+        .map(([p, names]) => `${p} (${names.length}x)`)
+        .join(', ');
+      const sampleStickers = stickerConflicts
+        .slice(0, 3)
+        .map(([s, names]) => `${s} (${names.length}x)`)
+        .join(', ');
 
-        if (error) throw error;
-      }
-
-      await loadAllData({ silent: true });
-      setMasterImportReport({
-        synced: cleanRows.length,
-        skipped,
-        fileName: file.name,
-      });
-      showNotice(
-        'success',
-        `Successfully synced ${cleanRows.length.toLocaleString()} records from "${file.name}".`
-      );
-    } catch (err) {
-      console.error('Masterlist import error:', err);
-      showNotice('error', getFriendlyError(err, 'Masterlist import'));
-    } finally {
       setIsUploadingMaster(false);
+      setConfirmModal({
+        title: 'Duplicate Plate / Sticker Detected',
+        description: `Found ${plateConflicts.length} duplicate Plate No.(s)${
+          samplePlates ? ` [${samplePlates}]` : ''
+        } and ${stickerConflicts.length} duplicate Sticker No.(s)${
+          sampleStickers ? ` [${sampleStickers}]` : ''
+        } in "${file.name}". Proceed with importing ${cleanRows.length.toLocaleString()} records anyway?`,
+        confirmLabel: 'Proceed & Sync',
+        variant: 'warning',
+        onConfirm: runUpsert,
+      });
+      return;
     }
-  };
+
+    await runUpsert();
+  } catch (err) {
+    console.error('Masterlist import error:', err);
+    showNotice('error', getFriendlyError(err, 'Masterlist import'));
+    setIsUploadingMaster(false);
+  }
+};
+
 
   const handleExportMasterlist = () => {
   const exportRows = filteredBusinesses.map((b) => ({
@@ -1440,6 +1493,10 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
                       <span>
                         Last sync: <strong>{masterImportReport.fileName}</strong> —{' '}
                         {masterImportReport.synced.toLocaleString()} synced
+                        {masterImportReport.conflicts > 0
+                        ? `, ${masterImportReport.conflicts} duplicate warning(s)`
+                        : ''}
+
                         {masterImportReport.skipped > 0
                           ? `, ${masterImportReport.skipped} skipped (missing Business Name or Plate No.)`
                           : ''}
