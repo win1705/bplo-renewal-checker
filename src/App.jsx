@@ -44,11 +44,10 @@ const normalizeText = (str) =>
 
 // Helper para tanggalin ang quotes, backticks, symbols, at extra spaces sa Masterlist matching
 const normalizeName = (str) =>
-  String(str || '')
+  (str || '')
     .toUpperCase()
-    .replace(/[`'"’‘.,\-&/()]/g, '')
-    .replace(/\s+/g, ' ')
-    .trim();
+    .replace(/[^A-Z0-9]/g, ''); // Tinatanggal lahat ng symbols, hyphens, apostrophes, at spaces
+
 
     const maskBusinessName = (name) =>
   String(name || '')
