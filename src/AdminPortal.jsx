@@ -24,6 +24,8 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
+  Sparkles,
+  XCircle,
 } from 'lucide-react';
 import { supabase } from './supabaseClient';
 
@@ -442,6 +444,17 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
     () => negativeList.filter((r) => !isRecordResolved(r)),
     [negativeList]
   );
+
+  const statusCounts = useMemo(() => {
+    const acc = { total: businesses.length, new: 0, renewal: 0, closed: 0 };
+    businesses.forEach((b) => {
+      const s = String(b.status || '').trim().toUpperCase();
+      if (s === 'NEW') acc.new += 1;
+      else if (s === 'RENEWAL' || s === 'RENEWED') acc.renewal += 1;
+      else if (s === 'CLOSED' || s === 'RETIRED') acc.closed += 1;
+    });
+    return acc;
+  }, [businesses]);
 
   const filteredBusinesses = useMemo(() => {
     const q = masterSearch.trim().toLowerCase();
@@ -1224,48 +1237,72 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
 
       <div className="max-w-7xl mx-auto px-4 sm:px-6 mt-6 space-y-5">
         {/* Summary Stats */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-          <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs flex items-center justify-between">
-            <div>
-              <p className="text-xs font-medium text-slate-500 uppercase tracking-wide">
-                Total Masterlist Records
-              </p>
-              <p className="text-2xl font-bold text-slate-900 mt-1">
-                {isLoadingData ? '—' : businesses.length.toLocaleString()}
-              </p>
-            </div>
-            <div className="w-10 h-10 rounded-lg bg-blue-50 text-blue-900 flex items-center justify-center">
-              <Building2 className="w-5 h-5" />
-            </div>
-          </div>
-
-          <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs flex items-center justify-between">
-            <div>
-              <p className="text-xs font-medium text-slate-500 uppercase tracking-wide">
-                Active Negative Holds
-              </p>
-              <p className="text-2xl font-bold text-rose-700 mt-1">
-                {isLoadingData ? '—' : activeNegativeList.length.toLocaleString()}
-              </p>
-            </div>
-            <div className="w-10 h-10 rounded-lg bg-rose-50 text-rose-700 flex items-center justify-center">
-              <ShieldAlert className="w-5 h-5" />
-            </div>
-          </div>
-
-          <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs flex items-center justify-between">
-            <div>
-              <p className="text-xs font-medium text-slate-500 uppercase tracking-wide">
-                Barangays Covered
-              </p>
-              <p className="text-2xl font-bold text-emerald-700 mt-1">
-                {isLoadingData ? '—' : barangayOptions.length.toLocaleString()}
-              </p>
-            </div>
-            <div className="w-10 h-10 rounded-lg bg-emerald-50 text-emerald-700 flex items-center justify-center">
-              <CheckCircle2 className="w-5 h-5" />
-            </div>
-          </div>
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+          {[
+            {
+              key: 'ALL',
+              label: 'Total Records',
+              value: statusCounts.total,
+              icon: Building2,
+              iconBg: 'bg-blue-50 text-blue-900',
+              valueColor: 'text-slate-900',
+              activeRing: 'border-blue-900 ring-2 ring-blue-900/15',
+            },
+            {
+              key: 'NEW',
+              label: 'New',
+              value: statusCounts.new,
+              icon: Sparkles,
+              iconBg: 'bg-sky-50 text-sky-700',
+              valueColor: 'text-sky-700',
+              activeRing: 'border-sky-600 ring-2 ring-sky-600/15',
+            },
+            {
+              key: 'RENEWAL',
+              label: 'Renewal',
+              value: statusCounts.renewal,
+              icon: RefreshCw,
+              iconBg: 'bg-emerald-50 text-emerald-700',
+              valueColor: 'text-emerald-700',
+              activeRing: 'border-emerald-600 ring-2 ring-emerald-600/15',
+            },
+            {
+              key: 'CLOSED',
+              label: 'Closed',
+              value: statusCounts.closed,
+              icon: XCircle,
+              iconBg: 'bg-rose-50 text-rose-700',
+              valueColor: 'text-rose-700',
+              activeRing: 'border-rose-600 ring-2 ring-rose-600/15',
+            },
+          ].map(({ key, label, value, icon: Icon, iconBg, valueColor, activeRing }) => {
+            const isActive = statusFilter === key && activeTab === 'masterlist';
+            return (
+              <button
+                key={key}
+                type="button"
+                onClick={() => {
+                  setActiveTab('masterlist');
+                  setStatusFilter((prev) => (prev === key && key !== 'ALL' ? 'ALL' : key));
+                }}
+                className={`bg-white rounded-xl border p-4 shadow-xs flex items-center justify-between text-left transition cursor-pointer hover:border-slate-300 ${
+                  isActive ? activeRing : 'border-slate-200'
+                }`}
+              >
+                <div>
+                  <p className="text-xs font-medium text-slate-500 uppercase tracking-wide">
+                    {label}
+                  </p>
+                  <p className={`text-2xl font-bold mt-1 tabular-nums ${valueColor}`}>
+                    {isLoadingData ? '—' : value.toLocaleString()}
+                  </p>
+                </div>
+                <div className={`w-10 h-10 rounded-lg flex items-center justify-center shrink-0 ${iconBg}`}>
+                  <Icon className="w-5 h-5" />
+                </div>
+              </button>
+            );
+          })}
         </div>
 
         {/* Navigation Tabs */}
@@ -2019,7 +2056,7 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
               </button>
             </div>
 
-                        <form onSubmit={handleSaveBusiness} className="p-6 space-y-4">
+            <form onSubmit={handleSaveBusiness} className="p-6 space-y-4">
               {businessFormError && (
                 <div className="flex items-start gap-2 rounded-xl bg-rose-50 border border-rose-200 px-3.5 py-2.5 text-xs text-rose-800">
                   <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
@@ -2027,7 +2064,6 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
                 </div>
               )}
 
-              {/* ITO YUNG KULANG NA OPENING DIV */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="sm:col-span-2">
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
@@ -2063,8 +2099,6 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
                     className="w-full px-3 py-2.5 text-sm font-mono rounded-xl border border-slate-300 bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-900/20 focus:border-blue-900"
                   />
                 </div>
-
-        
 
                 {/* Custom Styled Barangay Dropdown */}
                 <div className="relative">
