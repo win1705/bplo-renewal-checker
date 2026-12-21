@@ -40,6 +40,33 @@ const formatPlateNo = (value) => {
 };
 
 const DEPARTMENTS = ['MENRO', 'MHO', 'OME', 'BFP'];
+
+const DEPARTMENT_OPTIONS = [
+  {
+    value: 'MENRO',
+    label: 'Municipal Environment and Natural Resources Office (MENRO)',
+  },
+  {
+    value: 'MHO',
+    label: 'Municipal Health Office (MHO)',
+  },
+  {
+    value: 'OME',
+    label: 'Office of the Municipal Engineer (OME)',
+  },
+  {
+    value: 'BFP',
+    label: 'Bureau of Fire Protection (BFP)',
+  },
+  ];
+
+const getDepartmentLabel = (code) => {
+  const found = DEPARTMENT_OPTIONS.find(
+    (d) => d.value === String(code || '').toUpperCase()
+  );
+  return found ? found.label : String(code || '—');
+};
+
 const DEFAULT_PERMIT_STATUSES = ['RENEWED', 'NEW', 'PENDING', 'RETIRED'];
 const PAGE_SIZE = 25;
 const FETCH_BATCH_SIZE = 1000;
@@ -445,6 +472,22 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
     () => negativeList.filter((r) => !isRecordResolved(r)),
     [negativeList]
   );
+
+  const negDeptCounts = useMemo(() => {
+    const counts = { ALL: 0 };
+    DEPARTMENTS.forEach((d) => {
+      counts[d] = 0;
+    });
+
+    negativeList.forEach((r) => {
+      if (isRecordResolved(r)) return;
+      counts.ALL += 1;
+      const dept = String(r.department || '').toUpperCase();
+      counts[dept] = (counts[dept] || 0) + 1;
+    });
+
+    return counts;
+  }, [negativeList]);
 
   const statusCounts = useMemo(() => {
     const acc = { total: businesses.length, new: 0, renewal: 0, closed: 0 };
@@ -1659,6 +1702,7 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
                                   {holds.map((dept) => (
                                     <span
                                       key={dept}
+                                      title={getDepartmentLabel(dept)}
                                       className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-700 border border-rose-200"
                                     >
                                       <AlertTriangle className="w-2.5 h-2.5" />
@@ -1830,7 +1874,7 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
 
               <form onSubmit={handleAddNegativeRecord} className="space-y-4">
                 <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
-                  <div className="md:col-span-3">
+                  <div className="md:col-span-4">
                     <label className="block text-xs font-semibold text-slate-700 mb-1">
                       Department *
                     </label>
@@ -1839,12 +1883,12 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
                       onChange={(val) =>
                         setNegativeForm((prev) => ({ ...prev, department: val }))
                       }
-                      options={DEPARTMENTS.map((dept) => ({ value: dept, label: dept }))}
+                      options={DEPARTMENT_OPTIONS}
                       buttonClassName="bg-slate-50 hover:bg-white"
                     />
                   </div>
 
-                  <div className="md:col-span-5 relative">
+                  <div className="md:col-span-4 relative">
                     <label className="block text-xs font-semibold text-slate-700 mb-1">
                       Business Name / Blanket Rule *
                     </label>
@@ -1992,8 +2036,43 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
 
             {/* Negative List Records Table */}
             <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+              {/* Department Active Hold Counts (Clickable Quick Filter) */}
+              <div className="px-5 pt-4 pb-1 flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => setNegDeptFilter('ALL')}
+                  className={`px-3 py-1.5 rounded-full text-xs font-semibold border transition cursor-pointer ${
+                    negDeptFilter === 'ALL'
+                      ? 'bg-blue-900 text-white border-blue-900'
+                      : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                  }`}
+                >
+                  All Departments ({negDeptCounts.ALL})
+                </button>
+
+                {DEPARTMENTS.map((dept) => {
+                  const isActive = negDeptFilter === dept;
+                  const count = negDeptCounts[dept] || 0;
+                  return (
+                    <button
+                      key={dept}
+                      type="button"
+                      onClick={() => setNegDeptFilter(isActive ? 'ALL' : dept)}
+                      title={getDepartmentLabel(dept)}
+                      className={`px-3 py-1.5 rounded-full text-xs font-semibold border transition cursor-pointer ${
+                        isActive
+                          ? 'bg-rose-600 text-white border-rose-600'
+                          : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                      }`}
+                    >
+                      {dept} ({count})
+                    </button>
+                  );
+                })}
+              </div>
+
               <div className="p-5 border-b border-slate-200 grid grid-cols-1 md:grid-cols-12 gap-3">
-                <div className="relative md:col-span-6">
+                <div className="relative md:col-span-5">
                   <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                   <input
                     type="text"
@@ -2003,13 +2082,16 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
                     className="w-full pl-9 pr-3 py-2.5 text-sm rounded-xl border border-slate-300 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-900/20 focus:border-blue-900"
                   />
                 </div>
-                <div className="md:col-span-3">
+                <div className="md:col-span-4">
                   <CustomSelect
                     value={negDeptFilter}
                     onChange={setNegDeptFilter}
                     options={[
-                      { value: 'ALL', label: 'All Departments' },
-                      ...DEPARTMENTS.map((dept) => ({ value: dept, label: dept })),
+                      { value: 'ALL', label: `All Departments (${negDeptCounts.ALL})` },
+                      ...DEPARTMENT_OPTIONS.map((opt) => ({
+                        value: opt.value,
+                        label: `${opt.label} (${negDeptCounts[opt.value] || 0})`,
+                      })),
                     ]}
                     buttonClassName="bg-slate-50 hover:bg-white"
                   />
@@ -2058,7 +2140,10 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
                             }`}
                           >
                             <td className="px-4 py-3 whitespace-nowrap">
-                              <span className="inline-flex px-2.5 py-1 rounded-lg text-[11px] font-bold bg-blue-100 text-blue-900">
+                              <span
+                                title={getDepartmentLabel(row.department)}
+                                className="inline-flex px-2.5 py-1 rounded-lg text-[11px] font-bold bg-blue-100 text-blue-900"
+                              >
                                 {row.department}
                               </span>
                             </td>
