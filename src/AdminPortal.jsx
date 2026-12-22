@@ -1554,7 +1554,9 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
           'dept',
           'agency',
         ]).toUpperCase();
-        const department = DEPARTMENTS.includes(deptRaw) ? deptRaw : 'MENRO';
+        const department = DEPARTMENTS.includes(deptRaw)
+        ? deptRaw
+        : negativeForm.department || 'MENRO';
 
         cleanRows.push({
           department,
@@ -1582,6 +1584,23 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
         const { error } = await supabase.from('negative_list').insert(batch);
         if (error) throw error;
       }
+
+            for (let i = 0; i < cleanRows.length; i += UPSERT_BATCH_SIZE) {
+        const batch = cleanRows.slice(i, i + UPSERT_BATCH_SIZE);
+        const { error } = await supabase.from('negative_list').insert(batch);
+        if (error) throw error;
+      }
+
+      // Idagdag ito para lumabas sa Bulk Imports tab
+      await supabase.from('import_logs').insert([
+        {
+          file_name: `[NEG LIST] ${file.name}`,
+          synced_count: cleanRows.length,
+          skipped_count: rawRows.length - cleanRows.length,
+          conflicts_resolved: 0,
+          uploaded_by: adminLabel,
+        },
+      ]);
 
       await loadAllData({ silent: true });
       showNotice('success', `Successfully uploaded ${cleanRows.length} Negative List entries.`);
