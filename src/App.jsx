@@ -30,7 +30,10 @@ const OFFICES = [
   { code: 'MENRO', name: 'Municipal Environment & Natural Resources Office (MENRO)' },
   { code: 'MHO', name: 'Municipal Health Office (MHO)' },
   { code: 'OME', name: 'Office of the Municipal Engineer (OME)' },
-  { code: 'BFP', name: 'Bureau of Fire Protection (BFP)' }
+  { code: 'BFP', name: 'Bureau of Fire Protection (BFP)' },
+  { code: 'MPDO', name: 'Municipal Planning & Development Office (MPDO)' }
+];
+
 ];
 
 // ==================== ADMIN LOGIN COMPONENT ====================
