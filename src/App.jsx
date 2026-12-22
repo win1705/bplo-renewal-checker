@@ -146,6 +146,20 @@ function AdminLogin({ onLoginSuccess, onBack }) {
 // ==================== MAIN APP ====================
 
 export default function App() {
+    // Count unique public site visit once per browser session
+  useEffect(() => {
+    if (window.location.hash === '#admin') return;
+
+    const alreadyCounted = sessionStorage.getItem('bplo_visit_counted');
+    if (!alreadyCounted) {
+      supabase.rpc('increment_site_visit').then(({ error }) => {
+        if (!error) {
+          sessionStorage.setItem('bplo_visit_counted', 'true');
+        }
+      });
+    }
+  }, []);
+
   const [isAdminRoute, setIsAdminRoute] = useState(
     () => window.location.hash === '#admin'
   );
