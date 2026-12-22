@@ -34,8 +34,6 @@ const OFFICES = [
   { code: 'MPDO', name: 'Municipal Planning & Development Office (MPDO)' }
 ];
 
-];
-
 // ==================== ADMIN LOGIN COMPONENT ====================
 
 function AdminLogin({ onLoginSuccess, onBack }) {
