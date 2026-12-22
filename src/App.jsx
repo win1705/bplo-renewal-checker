@@ -151,14 +151,20 @@ export default function App() {
     if (window.location.hash === '#admin') return;
 
     const alreadyCounted = sessionStorage.getItem('bplo_visit_counted');
+    console.log('[VisitTracker] alreadyCounted:', alreadyCounted);
+
     if (!alreadyCounted) {
       supabase.rpc('increment_site_visit').then(({ error }) => {
-        if (!error) {
+        if (error) {
+          console.error('[VisitTracker] RPC error:', error);
+        } else {
+          console.log('[VisitTracker] +1 visit recorded');
           sessionStorage.setItem('bplo_visit_counted', 'true');
         }
       });
     }
   }, []);
+
 
   const [isAdminRoute, setIsAdminRoute] = useState(
     () => window.location.hash === '#admin'
