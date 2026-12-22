@@ -29,6 +29,7 @@ import {
   Clock,
   History,
   Printer,
+  Eye,
 } from 'lucide-react';
 import { supabase } from './supabaseClient';
 
@@ -318,6 +319,7 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
   // Core data from Supabase
   const [businesses, setBusinesses] = useState([]);
   const [negativeList, setNegativeList] = useState([]);
+  const [totalVisits, setTotalVisits] = useState(0);
 
   // Toast / Alert feedback
   const [notice, setNotice] = useState(null);
@@ -468,6 +470,21 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
     return data || [];
   }, []);
 
+  const fetchSiteVisits = useCallback(async () => {
+    try {
+      const { data, error } = await supabase
+        .from('site_stats')
+        .select('total_visits')
+        .eq('id', 1)
+        .single();
+
+      if (error) return 0;
+      return data?.total_visits || 0;
+    } catch {
+      return 0;
+    }
+  }, []);
+
   const logAuditAction = useCallback(
     async ({ module, action, target_name, details }) => {
       try {
@@ -503,16 +520,18 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
       }
 
       try {
-        const [bizRows, negRows, logRows, auditRows] = await Promise.all([
+        const [bizRows, negRows, logRows, auditRows, visitCount] = await Promise.all([
           fetchAllBusinesses(),
           fetchAllNegativeList(),
           fetchImportLogs(),
           fetchAuditLogs(),
+          fetchSiteVisits(),
         ]);
         setBusinesses(sortBusinesses(bizRows));
         setNegativeList(negRows);
         setImportLogs(logRows);
         setAuditLogs(auditRows);
+        setTotalVisits(visitCount);
 
         if (logRows.length > 0) {
           setLastMasterSync({
@@ -529,7 +548,7 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
         setIsRefreshing(false);
       }
     },
-    [fetchAllBusinesses, fetchAllNegativeList, fetchImportLogs, fetchAuditLogs, showNotice]
+    [fetchAllBusinesses, fetchAllNegativeList, fetchImportLogs, fetchAuditLogs, fetchSiteVisits, showNotice]
   );
 
   useEffect(() => {
@@ -1794,7 +1813,7 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
 
       <div className="max-w-7xl mx-auto px-4 sm:px-6 mt-6 space-y-5">
         {/* Summary Stats */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
           {[
             {
               key: 'ALL',
@@ -1860,6 +1879,20 @@ export default function AdminPortal({ session, userEmail, onLogout, onBack }) {
               </button>
             );
           })}
+
+          <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs flex items-center justify-between text-left col-span-2 lg:col-span-1">
+            <div>
+              <p className="text-xs font-medium text-slate-500 uppercase tracking-wide">
+                Portal Visits
+              </p>
+              <p className="text-2xl font-bold mt-1 tabular-nums text-indigo-700">
+                {isLoadingData ? '—' : totalVisits.toLocaleString()}
+              </p>
+            </div>
+            <div className="w-10 h-10 rounded-lg bg-indigo-50 text-indigo-700 flex items-center justify-center shrink-0">
+              <Eye className="w-5 h-5" />
+            </div>
+          </div>
         </div>
 
         {/* Navigation Tabs */}
