@@ -43,7 +43,7 @@ const formatPlateNo = (value) => {
   return clean;
 };
 
-const DEPARTMENTS = ['MENRO', 'MHO', 'OME', 'BFP'];
+const DEPARTMENTS = ['MENRO', 'MHO', 'OME', 'BFP', 'MPDO'];
 
 const DEPARTMENT_OPTIONS = [
   {
@@ -61,6 +61,10 @@ const DEPARTMENT_OPTIONS = [
   {
     value: 'BFP',
     label: 'Bureau of Fire Protection (BFP)',
+  },
+  {
+    value: 'MPDO',
+    label: 'Municipal Planning and Development Office (MPDO)',
   },
 ];
 
